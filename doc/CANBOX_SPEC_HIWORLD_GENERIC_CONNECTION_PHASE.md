@@ -338,7 +338,7 @@ Decompiled from `PeugeotDataDefine.adaptCurrentCarCommand`:
 ### Inbound Uplink Commands (CAN Box $\to$ Android Headunit)
 | Command ID (Hex) | Dec / Signed | Constant Identifier | Functional Description |
 |:---:|:---:|:---|:---|
-| **`0x11`** | `17` | `Handle.CarBaseInfo` | Steering Wheel Keys, Rotary Scroll & Steering Angle ($0.1^\circ$) |
+| **`0x11`** | `17` | `Handle.CarBaseInfo` | Steering Wheel Keys, Rotary Scroll & Steering Angle (0-indexed payload `B6..B7`, whole degrees $1^\circ$) |
 | **`0x12`** | `18` | `Handle.DoorWindowState` | Discrete Door Openings (FL, FR, RL, RR, Trunk, Hood) |
 | **`0x13`** | `19` | `Handle.EcuInfoPage1` | Trip Computer: Instantaneous Consumption & Cruising Range |
 | **`0x14`** | `20` | `Handle.EcuInfoPage2` | Trip Computer: Trip 1 Distance, Average Speed & Fuel |
