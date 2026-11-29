@@ -21,6 +21,7 @@ This directory contains specifications, hardware reverse-engineering reports, pr
 | [NUC131_SUPPORT.md](NUC131_SUPPORT.md) | Nuvoton Cortex-M0 NUC131 architecture guide, memory mapping (LDROM/APROM/SRAM), clock trees, and peripheral configuration. |
 | [STM32F103-compatible_SPEC.md](STM32F103-compatible_SPEC.md) | Pinouts, memory layout, and peripheral mapping for STM32F103 / GD32F103 / APM32F103 hardware variants. |
 | [BOOTLOADER_REPLACEMENT.md](BOOTLOADER_REPLACEMENT.md) | Dual-bank IAP bootloader specification, vector table relocation, firmware signature verification, and fail-safe flashing over UART. |
+| [RAISE_OEM_FLASHING_GUIDE.md](RAISE_OEM_FLASHING_GUIDE.md) | Dedicated step-by-step guide to unlock, mass-erase, and flash a new factory Raise OEM CAN box (NUC131) with the Hiworld IAP bootloader (`0x0000`) and OpenCanbox Core (`0x2000`). |
 | [FIRMWARE_BUILD_AND_FLASH_GUIDE.md](FIRMWARE_BUILD_AND_FLASH_GUIDE.md) | Instructions for cross-compiling, native desktop simulation, OpenOCD flashing via SWD/ST-Link, and command-line usage. |
 
 ---
