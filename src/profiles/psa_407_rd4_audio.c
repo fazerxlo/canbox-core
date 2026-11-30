@@ -17,7 +17,7 @@ static void psa_rd4_send_isotp_fc(uint32_t fc_can_id) {
     fc.dlc     = 3;
     fc.data[0] = 0x30; /* Flow Control: Clear To Send (CTS) */
     fc.data[1] = 0x00; /* Block Size: 0 (send all remaining CFs without waiting) */
-    fc.data[2] = 0x00; /* STmin: 0 ms separation time (maximum transmission speed) */
+    fc.data[2] = 0x0A; /* STmin: 10 ms separation time (matches OEM 407 EMF display) */
     hal_can_send(&fc);
 }
 

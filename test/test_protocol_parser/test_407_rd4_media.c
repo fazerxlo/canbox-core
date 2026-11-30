@@ -352,7 +352,7 @@ void test_peugeot_407_rd4_vector_2_isotp_radiotext(void) {
     TEST_ASSERT_EQUAL_UINT8(3, fc_frame.dlc);
     TEST_ASSERT_EQUAL_HEX8(0x30, fc_frame.data[0]);
     TEST_ASSERT_EQUAL_HEX8(0x00, fc_frame.data[1]);
-    TEST_ASSERT_EQUAL_HEX8(0x00, fc_frame.data[2]);
+    TEST_ASSERT_EQUAL_HEX8(0x0A, fc_frame.data[2]);
 
     TEST_ASSERT_FALSE(psa_rd4_process_can_0x0a4(&media.radio, &isotp, cf1, sizeof(cf1)));
     TEST_ASSERT_TRUE(isotp.active);
@@ -393,7 +393,7 @@ void test_peugeot_407_rd4_vector_2_isotp_radiotext(void) {
     TEST_ASSERT_EQUAL_UINT16(6, isotp.received_length);
     TEST_ASSERT_TRUE(hal_can_native_get_last_sent_frame(&fc_frame));
     TEST_ASSERT_EQUAL_HEX32(0x09F, fc_frame.id);
-    TEST_ASSERT_EQUAL_HEX8(0x00, fc_frame.data[2]);
+    TEST_ASSERT_EQUAL_HEX8(0x0A, fc_frame.data[2]);
 
     // Feed 9 Consecutive Frames (21..29) of 7 bytes each: 6 + (9 * 7) = 69 >= 68
     uint8_t sn = 1;
@@ -813,7 +813,7 @@ void test_peugeot_407_rd4_preset_memory_list(void) {
     TEST_ASSERT_EQUAL_UINT8(3, fc_125.dlc);
     TEST_ASSERT_EQUAL_HEX8(0x30, fc_125.data[0]);
     TEST_ASSERT_EQUAL_HEX8(0x00, fc_125.data[1]);
-    TEST_ASSERT_EQUAL_HEX8(0x00, fc_125.data[2]);
+    TEST_ASSERT_EQUAL_HEX8(0x0A, fc_125.data[2]);
 
     psa_rd4_process_can_0x125(&media.radio, &isotp, can_125_cf1, sizeof(can_125_cf1));
     psa_rd4_process_can_0x125(&media.radio, &isotp, can_125_cf2, sizeof(can_125_cf2));
@@ -839,7 +839,7 @@ void test_peugeot_407_rd4_preset_memory_list(void) {
     TEST_ASSERT_EQUAL_UINT8(3, fc_125.dlc);
     TEST_ASSERT_EQUAL_HEX8(0x30, fc_125.data[0]);
     TEST_ASSERT_EQUAL_HEX8(0x00, fc_125.data[1]);
-    TEST_ASSERT_EQUAL_HEX8(0x00, fc_125.data[2]);
+    TEST_ASSERT_EQUAL_HEX8(0x0A, fc_125.data[2]);
     TEST_ASSERT_EQUAL_HEX8(0x01, media.radio.band); /* 0x40 in payload must not corrupt band to FM-AST (0x04) */
 
     // Build Extended Station Names Mode (Cmd 0x85, 49 payload bytes -> 54 wire bytes)
