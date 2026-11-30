@@ -138,7 +138,7 @@ $$\text{Checksum} = \left(\text{LEN} + \text{CMD} + \sum_{i=0}^{\text{LEN}-1} \t
 
 | Payload Byte | Field Name | Description & Value Encoding |
 |:---:|---|---|
-| **`Data[0]`** | **Band / Source Type** | **Radio Bands:**<br>`0x00` = FM (generic), `0x01` = FM1, `0x02` = FM2, `0x03` = FM3, `0x04` = FM-AST<br>`0x10` = AM / MW, `0x11` = AM1, `0x12` = AM2, `0x13` = AM-AST<br>*(Note: `OriginalTuner.smali` maps `0x00` $\to$ `"FM"`, `0x01` $\to$ `"FM1"`, `0x02` $\to$ `"FM2"`, `0x04` $\to$ `"FM-AST"`)*<br>**External Sources:**<br>`0x20` = Line In (AUX 1), `0x21` = Line In (AUX 2)<br>`0x30` = Internal CD, `0x31` = CD Changer (CDC)<br>`0xFF` = Standby / Radio Off |
+| **`Data[0]`** | **Band / Source Type** | **Radio Bands (`< 0x20`):**<br>`0x00` = FM (generic), `0x01` = FM1, `0x02` = FM2, `0x03` = FM3, `0x04` = FM-AST<br>`0x10` = AM / MW, `0x11` = AM1, `0x12` = AM2, `0x13` = AM-AST<br>*(Note: `OriginalTuner.smali` maps `0x00` $\to$ `"FM"`, `0x01` $\to$ `"FM1"`, `0x02` $\to$ `"FM2"`, `0x04` $\to$ `"FM-AST"`)*<br>**External Sources (`>= 0x20`, verified in `wc/PsaAudioRouteManager.smali`):**<br>`0x20` = Internal CD *(APK also accepts `0x21`, `0x30` as CD)*<br>`0x31` = CD Changer (CDC)<br>`0x40` = Line In (AUX 1), `0x41` = Line In (AUX 2)<br>`0xFF` = Standby / Radio Off |
 | **`Data[1..2]`** | **Frequency (`uint16_le`)** | **FM:** $\text{Frequency (MHz)} \times 10$ in **Little-Endian** (`Data[1] = LSB`, `Data[2] = MSB`)<br>*(e.g., $96.0\text{ MHz} \to 960 = \mathtt{0x03C0} \to \text{Data[1]}=\mathtt{0xC0}, \text{Data[2]}=\mathtt{0x03}$)*<br>**AM:** Frequency in kHz in Little-Endian<br>**AUX / CD / OFF:** Send `0x0000`<br>*(Note: `PeugeotDataParser.smali::parseCarRadioState` explicitly calls `JavaDecodeUtil.byteArrToInt(..., isLittleEndian=true)`)* |
 | **`Data[3]`** | **Preset Slot** | `0x00` = Manual tuning<br>`0x01`..`0x06` = Presets 1 to 6 |
 | **`Data[4]`** | **Indicators Bitmask** | **Bit 7 (`0x80`):** `TA` (Traffic Announcement active)<br>**Bit 6 (`0x40`):** `ST` (Stereo reception)<br>**Bit 5 (`0x20`):** `RDS` (RDS lock active)<br>**Bit 4 (`0x10`):** `SCAN` (Scan tuning mode)<br>**Bit 3 (`0x08`):** `REG` (Regional program lock)<br>**Bit 2 (`0x04`):** `RDTEXT` (RadioText available)<br>**Bit 1 (`0x02`):** `AUTO.P` (Auto-store AST mode)<br>*(Note: TA indicator is stabilized against `0x225` and `0x265` frame interleaving to prevent jitter/flickering)* |
@@ -178,12 +178,12 @@ $$\text{Hiworld\_Freq} = f_{\text{MHz}} \times 10 = (R \times 0.5) + 500 = \frac
 | **`Data[0]`** | **Active Disc Slot** | `uint8_t` | Active disc slot: `1`..`6` |
 | **`Data[1]`** | **Discs Loaded Mask** | `uint8_t` | Bitmask of loaded disc slots (Bit 0 = Slot 1, ..., Bit 5 = Slot 6) |
 | **`Data[2]`** | **Disc Format** | `uint8_t` | `0x00` = Audio CD, `0x01` = MP3 CD |
-| **`Data[3..4]`** | **Current Track** | `uint16_be`| Current track number: `1`..`999` |
+| **`Data[3..4]`** | **Current Track** | `uint16_le`| Current track number: `1`..`999` (`0x00FF` sentinel; `isLittleEndian=true` in `wc/PeugeotDataParser.smali::parseCarMediaState`) |
 | **`Data[5]`** | **Elapsed Minutes** | `uint8_t` | `0`..`59` |
 | **`Data[6]`** | **Elapsed Seconds** | `uint8_t` | `0`..`59` |
 | **`Data[7]`** | **Playback Modes** | `uint8_t` | Bit 0: Repeat, Bit 1: Random, Bit 2: Intro/Scan |
-| **`Data[8]`** | **Playback Status** | `uint8_t` | `0x00` = Stop, `0x01` = Play, `0x02` = Pause |
-| **`Data[9..10]`**| **Total Tracks** | `uint16_be`| Total tracks on active disc: `1`..`999` |
+| **`Data[8]`** | **Playback Status** | `uint8_t` | `0x01` = Pause, `0x02` = Play, `0x06` = Stop, `0x0C` = Eject *(APK `packed-switch` accepts wire `0x00..0x0E` and remaps to internal UI codes; values `> 0x0E` are dropped)* |
+| **`Data[9..10]`**| **Total Tracks** | `uint16_le`| Total tracks on active disc: `1`..`999` (`0x00FF` sentinel; `isLittleEndian=true`) |
 
 ---
 
@@ -239,8 +239,8 @@ $$\text{Hiworld\_Freq} = f_{\text{MHz}} \times 10 = (R \times 0.5) + 500 = \frac
      * `Data[25..32]`: Preset 4 Station Name (8 ASCII bytes, e.g. `" TROJKA "`)
      * `Data[33..40]`: Preset 5 Station Name (8 ASCII bytes, e.g. `"102,9MHz"`)
      * `Data[41..48]`: Preset 6 Station Name (8 ASCII bytes, e.g. `"87.50   "`)
-* **Headunit Route (`PeugeotDataParser.smali::parseCarRadioPreFrequency`):**
-  Populates `mPrefebArray[0..5]` in `PeugeotDataParser`. If payload length $\ge 0x31$ (49 bytes), parses ASCII station names. If payload length $< 0x31$, decodes 6 2-byte integers via `JavaDecodeUtil.byteArrToInt(..., isLittleEndian=false)` (`uint16_be`).
+* **Headunit Route (`wc/PeugeotDataParser.smali::parseCarRadioPreFrequency`):**
+  Populates `mPrefebArray[0..5]` in `PeugeotDataParser`. If payload length $\ge 0x31$ (49 bytes), parses 6×8B trimmed ASCII station names (`Data[1..48]`). If payload length is `7..48`, decodes 6 2-byte integers via `JavaDecodeUtil.byteArrToInt(..., isLittleEndian=false)` (`uint16_be`): for FM (`Data[0] < 0x10`), values $\ge 5000$ (`0x1388`) are divided by `100.0f` and values $< 5000$ by `10.0f`; for AM (`Data[0] >= 0x10`), formatted as raw integer kHz (`<= 0` renders empty).
 * **Backward Compatibility:**
   If payload length $\le 6$, `PeugeotDataParser` routes the packet to `parseCentralState` (`SportModeInfo` for Peugeot 508 Eco/Sport Mode), ensuring full dual-purpose compatibility.
 
