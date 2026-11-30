@@ -402,6 +402,8 @@ static hal_status_t psa_car_config_send_0x167(void) {
     frame.data[1] = 0x06;
     frame.data[2] = 0xFF;
     frame.data[3] = 0xFF;
+    frame.data[4] = 0x7F; /* RT4 8.31 MSG_Emission_Default_Values_Tab[8] static unavailable sentinel */
+    frame.data[5] = 0xFF;
     return hal_can_send(&frame);
 }
 

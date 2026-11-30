@@ -118,8 +118,8 @@ The CAN box translates these parameters into Hiworld trip computer packets (`Cmd
   - View Instant: `5A A5 04 1B 01 00 01 FF 1F` (No CAN action)
   - View Trip 1: `5A A5 04 1B 02 00 01 FF 20` (No CAN action)
   - View Trip 2: `5A A5 04 1B 03 00 01 FF 21` (No CAN action)
-  - Reset Trip 1: `5A A5 04 1B 02 02 01 FF 22` $\longrightarrow$ Injects CAN `0x167` with `8A 06 FF FF 00 00 00 00` (**Check `payload[1] != 0x00`** to ignore tab navigation; OpenCanbox holds `0x8A` event-driven for **`300 ms` @ `100 ms` cadence** then emits explicit release `0x0A 06 FF FF 00 00 00 00`; OEM Hiworld emits a 20-tick / 2000 ms burst)
-  - Reset Trip 2: `5A A5 04 1B 03 03 01 FF 24` $\longrightarrow$ Injects CAN `0x167` with `4C 06 FF FF 00 00 00 00` (OpenCanbox holds `0x4C` event-driven for **`300 ms` @ `100 ms` cadence** then emits explicit release `0x0C 06 FF FF 00 00 00 00`; OEM Hiworld emits 20 ticks)
+  - Reset Trip 1: `5A A5 04 1B 02 02 01 FF 22` $\longrightarrow$ Injects CAN `0x167` with `8A 06 FF FF 7F FF 00 00` (**Check `payload[1] != 0x00`** to ignore tab navigation; OpenCanbox holds `0x8A` for 20 ticks / 2000 ms @ 100 ms cadence then clears the reset bit to `0A 06 FF FF 7F FF 00 00`; `B4..B5 = 7F FF` per RT4 SW 8.31 `MSG_Emission_Default_Values_Tab[8]`)
+  - Reset Trip 2: `5A A5 04 1B 03 03 01 FF 24` $\longrightarrow$ Injects CAN `0x167` with `4C 06 FF FF 7F FF 00 00` (OpenCanbox holds `0x4C` for 20 ticks / 2000 ms @ 100 ms cadence then clears the reset bit to `0C 06 FF FF 7F FF 00 00`; `B4..B5 = 7F FF` per RT4 SW 8.31 `MSG_Emission_Default_Values_Tab[8]`)
 
 ### 3.5 Hiworld Powertrain & Fluid Telemetry (`Cmd 0x1A` / `com.qf.vehicle`)
 - **Sync Header:** `0x5A 0xA5`
@@ -146,7 +146,7 @@ The CAN box translates these parameters into Hiworld trip computer packets (`Cmd
 
 ### 3.6 Virtual EMF & Instrument Cluster Matrix Emulation (`0x167` RT4 Alignment)
 In vehicles with the factory Multifunction Display removed, OpenCanbox emulates the OEM RT4 / EMF display master behavior on CAN ID **`0x167`** (DLC 8, broadcast every **100 ms / 10 Hz**, which also satisfies the BSI's ~500 ms MFD supervision watchdog required for `0x15B` personalization writes):
-- **Idle / Closed State (`0x08`):** `167#0806FFFF00000000` (Main / Audio / Navigation screen, trip overlay closed). This allows the instrument cluster central matrix LCD to close the trip banner.
+- **Idle / Closed State (`0x08`):** `167#0806FFFF7FFF0000` (Main / Audio / Navigation screen, trip overlay closed; `B2..B3 = 0xFFFF` `trip_dist` sentinel, `B4..B5 = 0x7FFF` static unavailable sentinel per RT4 SW 8.31 `MSG_Emission_Default_Values_Tab[8]`). This allows the instrument cluster central matrix LCD to close the trip banner.
 - **Carousel Sequence:** `Instant (0x09)` $\longrightarrow$ `Trip 1 (0x0A)` $\longrightarrow$ `Trip 2 (0x0C)` $\longrightarrow$ `Instant (0x09)`.
 - **First Press after Cold Boot:** Stalk button press opens Zone 3 and displays **Instantaneous (`0x09`)**.
 - **7-Second Watchdog Inactivity Timeout:** Matches RT4 `DisplayScreenZ3` (`li r0, 7`). **All** trip pages (including Instantaneous) automatically revert to Idle (`0x08`) after 7 seconds without user interaction.

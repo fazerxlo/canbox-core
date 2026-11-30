@@ -573,37 +573,37 @@ void test_peugeot_407_matrix_cluster_page_cycling(void) {
     can_frame_t f_rel = { .id = 0x221, .dlc = 7, .data = { 0xC0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF } };
     can_router_process_can(&f_rel);
 
-    /* Verify 0x167 is immediately transmitted with 09 06 FF FF 00 00 00 00 (Instant) */
+    /* Verify 0x167 is immediately transmitted with 09 06 FF FF 7F FF 00 00 (Instant) */
     TEST_ASSERT_TRUE(hal_can_native_get_last_sent_frame(&sent));
     TEST_ASSERT_EQUAL_HEX32(0x167, sent.id);
     TEST_ASSERT_EQUAL_UINT8(8, sent.dlc);
-    const uint8_t exp_p0[] = { 0x09, 0x06, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00 };
+    const uint8_t exp_p0[] = { 0x09, 0x06, 0xFF, 0xFF, 0x7F, 0xFF, 0x00, 0x00 };
     TEST_ASSERT_EQUAL_HEX8_ARRAY(exp_p0, sent.data, 8);
     TEST_ASSERT_EQUAL_UINT8(PSA_MDF_TRIP_PAGE_INSTANT, psa_car_config_get_trip_page_mask());
 
-    /* 2. Repeat press/release -> advances to 0A 06 FF FF 00 00 00 00 (Trip 1) */
+    /* 2. Repeat press/release -> advances to 0A 06 FF FF 7F FF 00 00 (Trip 1) */
     can_router_process_can(&f_press);
     hal_can_native_clear_sent_frame();
     can_router_process_can(&f_rel);
 
     TEST_ASSERT_TRUE(hal_can_native_get_last_sent_frame(&sent));
     TEST_ASSERT_EQUAL_HEX32(0x167, sent.id);
-    const uint8_t exp_p1[] = { 0x0A, 0x06, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00 };
+    const uint8_t exp_p1[] = { 0x0A, 0x06, 0xFF, 0xFF, 0x7F, 0xFF, 0x00, 0x00 };
     TEST_ASSERT_EQUAL_HEX8_ARRAY(exp_p1, sent.data, 8);
     TEST_ASSERT_EQUAL_UINT8(PSA_MDF_TRIP_PAGE_TRIP1, psa_car_config_get_trip_page_mask());
 
-    /* 3. Repeat press/release -> advances to 0C 06 FF FF 00 00 00 00 (Trip 2) */
+    /* 3. Repeat press/release -> advances to 0C 06 FF FF 7F FF 00 00 (Trip 2) */
     can_router_process_can(&f_press);
     hal_can_native_clear_sent_frame();
     can_router_process_can(&f_rel);
 
     TEST_ASSERT_TRUE(hal_can_native_get_last_sent_frame(&sent));
     TEST_ASSERT_EQUAL_HEX32(0x167, sent.id);
-    const uint8_t exp_p2[] = { 0x0C, 0x06, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00 };
+    const uint8_t exp_p2[] = { 0x0C, 0x06, 0xFF, 0xFF, 0x7F, 0xFF, 0x00, 0x00 };
     TEST_ASSERT_EQUAL_HEX8_ARRAY(exp_p2, sent.data, 8);
     TEST_ASSERT_EQUAL_UINT8(PSA_MDF_TRIP_PAGE_TRIP2, psa_car_config_get_trip_page_mask());
 
-    /* 4. Repeat press/release -> wraps to 09 06 FF FF 00 00 00 00 (Instant) */
+    /* 4. Repeat press/release -> wraps to 09 06 FF FF 7F FF 00 00 (Instant) */
     can_router_process_can(&f_press);
     hal_can_native_clear_sent_frame();
     can_router_process_can(&f_rel);
@@ -644,7 +644,7 @@ void test_peugeot_407_matrix_cluster_inactivity_timeout(void) {
     can_frame_t sent_idle;
     TEST_ASSERT_TRUE(hal_can_native_get_last_sent_frame(&sent_idle));
     TEST_ASSERT_EQUAL_HEX32(0x167, sent_idle.id);
-    const uint8_t exp_idle[] = { 0x08, 0x06, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00 };
+    const uint8_t exp_idle[] = { 0x08, 0x06, 0xFF, 0xFF, 0x7F, 0xFF, 0x00, 0x00 };
     TEST_ASSERT_EQUAL_HEX8_ARRAY(exp_idle, sent_idle.data, 8);
 
     /* Press again after timeout: remembers last viewed (Trip 1) and advances to Trip 2 (0x0C) */
@@ -655,7 +655,7 @@ void test_peugeot_407_matrix_cluster_inactivity_timeout(void) {
     size_t count = hal_can_native_get_sent_history(history, 4);
     TEST_ASSERT_TRUE(count >= 1);
     TEST_ASSERT_EQUAL_HEX32(0x167, history[0].id);
-    const uint8_t exp_p2[] = { 0x0C, 0x06, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00 };
+    const uint8_t exp_p2[] = { 0x0C, 0x06, 0xFF, 0xFF, 0x7F, 0xFF, 0x00, 0x00 };
     TEST_ASSERT_EQUAL_HEX8_ARRAY(exp_p2, history[0].data, 8);
 
     /* Advance to Instantaneous (0x09) and verify it also times out to Idle (0x08) */
@@ -687,6 +687,8 @@ void test_peugeot_407_trip_reset_0x167(void) {
     TEST_ASSERT_EQUAL_HEX8(0x06, sent.data[1]);
     TEST_ASSERT_EQUAL_HEX8(0xFF, sent.data[2]);
     TEST_ASSERT_EQUAL_HEX8(0xFF, sent.data[3]);
+    TEST_ASSERT_EQUAL_HEX8(0x7F, sent.data[4]);
+    TEST_ASSERT_EQUAL_HEX8(0xFF, sent.data[5]);
 
     /* Verify sustained 20-frame (2000 ms) burst: ticks 1..19 keep 0x8A, tick 20 clears reset bit to 0x0A */
     for (int t = 1; t <= 19; t++) {

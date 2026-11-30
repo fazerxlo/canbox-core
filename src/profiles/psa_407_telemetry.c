@@ -247,6 +247,8 @@ bool build_psa_trip_reset_frame(uint8_t trip_index, can_frame_t *out_frame) {
     out_frame->data[1] = 0x06;
     out_frame->data[2] = 0xFF;
     out_frame->data[3] = 0xFF;
+    out_frame->data[4] = 0x7F; /* RT4 8.31 static unavailable sentinel */
+    out_frame->data[5] = 0xFF;
 
     return true;
 }
