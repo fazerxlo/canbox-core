@@ -11,9 +11,11 @@ static bool     s_cached_0x361_valid  = false;
 static uint8_t  s_bsi_profile1_raw[8]    = { 0x01, 0x03, 0xB1, 0x40, 0x00, 0xD0, 0x00, 0x10 };
 static bool     s_bsi_profile1_valid     = false;
 
-/* Active 0x15B demand state (virtual MDF) */
-static uint8_t  s_desired_15b_raw[8]     = { 0x01, 0x03, 0xB1, 0x40, 0x00, 0xD0, 0x00, 0x10 };
-static uint8_t  s_downlink_pending_ticks = 0; /* 100ms ticks: 30 ticks = 3.0s (2x 1.5s Profile 1 cycle) */
+/* Active 0x15B demand state (virtual MDF): cold-boot sentinel until first valid 0x260 Profile 1 */
+static const uint8_t s_cold_boot_15b_raw[8] = { 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
+static uint8_t  s_desired_15b_raw[8]     = { 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
+#define PSA_DOWNLINK_PENDING_TICKS 50U /* 100ms ticks: 50 ticks = 5.0s (covers 3.46s selective_unlock commit) */
+static uint8_t  s_downlink_pending_ticks = 0;
 static uint32_t s_last_mdf_seen_ms       = 0;
 
 static uint8_t s_mdf_trip_page_mask        = PSA_MDF_TRIP_PAGE_IDLE; /* Default: Idle / Closed (0x08) */
@@ -33,17 +35,16 @@ static bool    s_mdf_1ed_init              = false;
 static uint8_t s_feature_enable_1[2] = { 0x60, 0x12 };
 static uint8_t s_feature_enable_2[8] = { 0x00, 0x01, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00 };
 
-/* Convert Byte 2 delay code to seconds:
- * Bit 2 (0x04) = 60s
- * Bit 1 (0x02) = 30s
- * Bit 0 (0x01) = 15s
- * Also supports sequential 0x03 = 60s. Default minimum is 15s. */
+/* Convert Byte 2 lower nibble (B2[3:0]) Follow-Me-Home delay code to seconds:
+ * 0x00 = 0s (OFF), 0x01 = 15s, 0x02 = 30s, 0x03 = 45s, 0x04 = 60s. */
 static inline uint8_t delay_code_to_sec(uint8_t byte2) {
-    if (byte2 & 0x04) return 60;
-    if ((byte2 & 0x03) == 3) return 60;
-    if (byte2 & 0x02) return 30;
-    if (byte2 & 0x01) return 15;
-    return 15;
+    switch (byte2 & 0x0FU) {
+        case 0x01U: return 15;
+        case 0x02U: return 30;
+        case 0x03U: return 45;
+        case 0x04U: return 60;
+        default:    return 0;
+    }
 }
 
 void psa_car_config_init(void) {
@@ -65,7 +66,7 @@ void psa_car_config_init(void) {
     s_bsi_profile1_raw[7] = 0x10;
     s_bsi_profile1_valid  = false;
 
-    memcpy(s_desired_15b_raw, s_bsi_profile1_raw, 8);
+    memcpy(s_desired_15b_raw, s_cold_boot_15b_raw, 8);
     s_downlink_pending_ticks = 0;
 
     s_last_mdf_seen_ms = 0;
@@ -130,7 +131,8 @@ bool psa_car_config_is_cached_valid(void) {
 
 void psa_car_config_update_from_bsi(const uint8_t *data, uint8_t dlc) {
     if (!data || dlc < 8) return;
-    if (data[0] != 0x01) return;
+    /* Valid Profile 1 frame: B0[2]==0 (valid), B0[1:0]==1 (Profile 1) */
+    if ((data[0] & 0x07U) != 0x01U) return;
 
     memcpy(s_bsi_profile1_raw, data, 8);
     s_bsi_profile1_valid = true;
@@ -157,43 +159,64 @@ void psa_decode_config_0x361(const uint8_t *data, uint8_t dlc) {
     s_cached_0x361_valid = true;
 
     /*
-     * 0x361 is Menu Availability (Equipment Mask), NOT Current Settings.
-     * Byte 0: profile_number
-     * Byte 2: auto_lighting (bit 0), follow_me_home (bit 4), hinge_panel (bit 7)
-     * Byte 3: drl_present (bit 6)
-     * Byte 4: emf_present (bit 4), aas_disable (bit 5)
-     * Byte 5: tpms_present (bits 4..6)
+     * 0x361 is Menu Availability (Equipment Mask), NOT Current Settings (RT4 SW 8.31).
+     * Byte 0: profile_number (bits 1..0), config_change_inhibit (bit 3, 0x08)
+     * Byte 1: boot_permanent_lock (bit 0, 0x01)
+     * Byte 2: auto_headlights (bit 0, 0x01), follow_me_home (bit 4, 0x10),
+     *         auto_door_lock (bit 6, 0x40), selective_door_unlock (bit 7, 0x80)
+     * Byte 3: rear_wiper_reverse (bit 5, 0x20), drl_present (bit 6, 0x40),
+     *         directional_headlights (bit 7, 0x80)
+     * Byte 4: ambiance_lighting (bit 2, 0x04), emf_present (bit 4, 0x10),
+     *         aas_combined (bit 5, 0x20), aas_audible (bit 6, 0x40), aas_visual (bit 7, 0x80)
+     * Byte 5: tpms_present (bits 6..4, 0x70)
      */
 
     /* Cmd 0x71: CentralStateEnable1 (2 bytes) */
-    uint8_t feat1_b0 = 0x80; /* Ambient mood lighting menu enabled */
-    if (data[2] & 0x10) {
-        feat1_b0 |= 0x03; /* Follow-Me-Home delay supported */
+    uint8_t feat1_b0 = 0x00U;
+    if (data[4] & 0x04U) {
+        feat1_b0 |= 0x80U; /* Ambiance / mood lighting menu supported (B4[2]) */
     }
-    if (data[3] & 0x40) {
-        feat1_b0 |= 0x04; /* Daytime running lights (DRL) supported */
+    if (data[4] & 0xE0U) {
+        feat1_b0 |= 0x20U; /* Parking Radar (AAS) toggle supported (B4[7:5]) */
     }
-    if (data[4] & 0x20) {
-        feat1_b0 |= 0x20; /* Parking Radar (AAS) toggle supported */
+    if (data[3] & 0x40U) {
+        feat1_b0 |= 0x04U; /* Daytime running lights (DRL) supported (B3[6]) */
+    }
+    if (data[2] & 0x10U) {
+        feat1_b0 |= 0x03U; /* Follow-Me-Home delay supported (B2[4]) */
     }
     s_feature_enable_1[0] = feat1_b0;
-    s_feature_enable_1[1] = 0x80 | 0x20 | 0x08; /* Rear Wiper, Auto Door Lock, Selective Boot */
+
+    uint8_t feat1_b1 = 0x00U;
+    if (data[3] & 0x20U) {
+        feat1_b1 |= 0x80U; /* Rear Wiper in Reverse (B3[5]) */
+    }
+    if (data[2] & 0x40U) {
+        feat1_b1 |= 0x20U; /* Auto Door Lock (B2[6]) */
+    }
+    if (data[2] & 0x80U) {
+        feat1_b1 |= 0x08U; /* Selective Door Unlock (B2[7]) */
+    }
+    s_feature_enable_1[1] = feat1_b1;
 
     /* Cmd 0x72: CentralStateEnable2 (8 bytes) */
     memset(s_feature_enable_2, 0, sizeof(s_feature_enable_2));
-    uint8_t feat2_b0 = 0x01; /* Drive Mode Profile supported */
-    if (data[2] & 0x80) {
-        feat2_b0 |= 0x80; /* Hinge panel / remote trunk */
+    uint8_t feat2_b0 = 0x01U; /* Drive Mode Profile supported */
+    if (data[1] & 0x01U) {
+        feat2_b0 |= 0x80U; /* Boot Permanent Lock / hinge panel (B1[0]) */
     }
-    if (data[2] & 0x01) {
-        feat2_b0 |= 0x40; /* Directional / adaptive lighting */
+    if (data[3] & 0x80U) {
+        feat2_b0 |= 0x40U; /* Directional / adaptive headlights (B3[7]) */
     }
-    if (data[5] & 0x70) {
-        feat2_b0 |= 0x02; /* TPMS calibration reset */
+    if (data[5] & 0x70U) {
+        feat2_b0 |= 0x02U; /* TPMS calibration reset (B5[6:4]) */
     }
     s_feature_enable_2[0] = feat2_b0;
-    s_feature_enable_2[1] = 0x04; /* Cluster dimmer */
-    s_feature_enable_2[5] = 0x02; /* Zone temp sync */
+    s_feature_enable_2[1] = 0x04U; /* Cluster dimmer */
+    if (data[2] & 0x01U) {
+        s_feature_enable_2[3] = 0x10U; /* Auto Headlights (B2[0]) */
+    }
+    s_feature_enable_2[5] = 0x02U; /* Zone temp sync */
 }
 
 void psa_car_config_get_feature_enables(uint8_t feat1[2], uint8_t feat2[8]) {
@@ -208,25 +231,34 @@ void psa_car_config_get_feature_enables(uint8_t feat1[2], uint8_t feat2[8]) {
 void psa_decode_config_0x260(vehicle_config_t *cfg, const uint8_t *data, uint8_t dlc) {
     if (!cfg || !data || dlc < 8) return;
 
-    /* Profile 1 is the active user personalization profile on Peugeot 407 */
-    if (data[0] != 0x01) {
+    /* Profile 1 valid: B0[2]==0 (valid), B0[1:0]==1 (Profile 1) */
+    if ((data[0] & 0x07U) != 0x01U) {
         return;
     }
 
     cfg->active_profile_id      = 1;
-    cfg->directional_headlights = (data[2] & 0x80) != 0;
-    cfg->follow_me_home         = (data[2] & 0x20) != 0;
+    cfg->selective_boot_unlock  = (data[1] & 0x80U) != 0;
+    cfg->motorized_tailgate     = (data[1] & 0x20U) != 0;
+    cfg->auto_door_lock         = (data[1] & 0x10U) != 0;
+    cfg->directional_headlights = (data[2] & 0x80U) != 0;
+    cfg->follow_me_home         = (data[2] & 0x20U) != 0;
     cfg->follow_me_home_sec     = cfg->follow_me_home ? delay_code_to_sec(data[2]) : 0;
-    cfg->auto_lighting_enabled  = (data[2] & 0x10) != 0;
-    cfg->drl_enabled            = (data[3] & 0x40) != 0;
-    cfg->auto_door_lock         = (data[4] & 0x08) != 0;
-    cfg->selective_boot_unlock  = (data[4] & 0x04) != 0;
-    cfg->motorized_tailgate     = (data[5] & 0x80) != 0;
-    cfg->parking_radar_enabled  = (data[5] & 0x40) != 0;
-    cfg->rear_wiper_reverse     = (data[5] & 0x10) != 0;
+    cfg->auto_lighting_enabled  = (data[2] & 0x10U) != 0;
+    cfg->ambient_lighting_level = (data[3] & 0x80U) ? 1U : 0U;
+    cfg->drl_enabled            = (data[3] & 0x40U) != 0;
+    cfg->parking_radar_enabled  = (data[5] & 0xC0U) != 0;
+    cfg->rear_wiper_reverse     = (data[5] & 0x10U) != 0;
 }
 
 hal_status_t psa_car_config_apply_downlink(uint8_t cmd_id, uint8_t setting_id, uint8_t val) {
+    /* C-018: Physical MDF coexistence & BSI configuration change inhibit guards */
+    if (psa_car_config_is_mdf_present()) {
+        return HAL_STATUS_ERROR;
+    }
+    if (s_cached_0x361_valid && (s_cached_0x361_raw[0] & 0x08U) != 0) {
+        return HAL_STATUS_ERROR;
+    }
+
     can_frame_t frame;
     memset(&frame, 0, sizeof(frame));
 
@@ -237,44 +269,44 @@ hal_status_t psa_car_config_apply_downlink(uint8_t cmd_id, uint8_t setting_id, u
         frame.data[0] = 0x01; /* Profile 1, Bit 2 cleared = pending configuration write request */
 
         switch (setting_id) {
-            case 0x01: /* Rear Wiper in Reverse */
-                if (val) frame.data[5] |= 0x10;
-                else     frame.data[5] &= ~0x10;
+            case 0x01: /* Rear Wiper in Reverse (B5[4]) */
+                if (val) frame.data[5] |= 0x10U;
+                else     frame.data[5] &= (uint8_t)~0x10U;
                 break;
-            case 0x04: /* Selective Door Unlocking */
-                if (val) frame.data[4] |= 0x04;
-                else     frame.data[4] &= ~0x04;
+            case 0x04: /* Selective Door Unlocking (B1[7]) */
+                if (val) frame.data[1] |= 0x80U;
+                else     frame.data[1] &= (uint8_t)~0x80U;
                 break;
-            case 0x05: /* Daytime Running Lights */
-                if (val) frame.data[3] |= 0x40;
-                else     frame.data[3] &= ~0x40;
+            case 0x05: /* Daytime Running Lights (B3[6]) */
+                if (val) frame.data[3] |= 0x40U;
+                else     frame.data[3] &= (uint8_t)~0x40U;
                 break;
-            case 0x06: /* Follow-Me-Home Headlamp Delay */
-                frame.data[2] &= ~0x27; /* Clear bit 5 (enable) and bits 2..0 (duration) */
+            case 0x06: /* Follow-Me-Home Headlamp Delay (B2[5] + B2[3:0]) */
+                frame.data[2] &= (uint8_t)~0x2FU; /* Clear bit 5 (enable) and bits 3..0 (duration) */
                 if (val == 1) {
-                    frame.data[2] |= (0x20 | 0x01); /* 15s */
+                    frame.data[2] |= 0x21U; /* 15s */
                 } else if (val == 2) {
-                    frame.data[2] |= (0x20 | 0x02); /* 30s */
+                    frame.data[2] |= 0x22U; /* 30s */
                 } else if (val == 3) {
-                    frame.data[2] |= (0x20 | 0x04); /* 60s */
-                } else {
-                    frame.data[2] |= 0x01; /* 0 = OFF (bit 5 cleared), default 15s base */
+                    frame.data[2] |= 0x24U; /* 60s */
                 }
+                /* val == 0 -> 0x00 (OFF: bit 5 and bits 3..0 cleared) */
                 break;
-            case 0x0A: /* Ambient Lighting Brightness */
-                if (val & 0x80) {
-                    frame.data[2] = (uint8_t)((frame.data[2] & 0xF0) | (val & 0x0F));
-                } else {
-                    frame.data[2] &= 0xF0;
-                }
+            case 0x0A: /* Ambiance / Mood Lighting (B3[7], 1-bit toggle; never touch B2[3:0]) */
+                if (val != 0) frame.data[3] |= 0x80U;
+                else          frame.data[3] &= (uint8_t)~0x80U;
                 break;
-            case 0x0B: /* Parking Radar (AAS) Master Toggle */
-                if (val) frame.data[5] |= 0x40;
-                else     frame.data[5] &= ~0x40;
+            case 0x0B: /* Parking Radar (AAS) Master Toggle (Visual B5[7] + Audible B5[6]) */
+                if (val) frame.data[5] |= 0xC0U;
+                else     frame.data[5] &= (uint8_t)~0xC0U;
                 break;
-            case 0x0C: /* Auto Door Lock while Driving */
-                if (val) frame.data[4] |= 0x08;
-                else     frame.data[4] &= ~0x08;
+            case 0x0C: /* Auto Door Lock while Driving (B1[4]) */
+                if (val) frame.data[1] |= 0x10U;
+                else     frame.data[1] &= (uint8_t)~0x10U;
+                break;
+            case 0x26: /* Adaptive / Directional Headlights (B2[7]) */
+                if (val) frame.data[2] |= 0x80U;
+                else     frame.data[2] &= (uint8_t)~0x80U;
                 break;
             default:
                 return HAL_STATUS_ERROR;
@@ -282,30 +314,30 @@ hal_status_t psa_car_config_apply_downlink(uint8_t cmd_id, uint8_t setting_id, u
 
         /* Update local demand buffer, start pending timeout, and inject to BSI */
         memcpy(s_desired_15b_raw, frame.data, 8);
-        s_downlink_pending_ticks = 30; /* 3.0s (covers two 1.5s Profile 1 0x260 cycles) */
+        s_downlink_pending_ticks = PSA_DOWNLINK_PENDING_TICKS;
         return hal_can_send(&frame);
     }
     else if (cmd_id == 0x7D) {
-        if (setting_id == 0x01) { /* Remote Boot Mode */
+        if (setting_id == 0x01) { /* Boot Permanent Locking (B1[5]) */
             frame.id  = PSA_CAN_ID_BSI_PERSO_REQ_15B;
             frame.dlc = 8;
             memcpy(frame.data, (s_downlink_pending_ticks > 0) ? s_desired_15b_raw : (s_bsi_profile1_valid ? s_bsi_profile1_raw : s_desired_15b_raw), 8);
             frame.data[0] = 0x01;
-            if (val) frame.data[5] |= 0x80;
-            else     frame.data[5] &= ~0x80;
+            if (val) frame.data[1] |= 0x20U;
+            else     frame.data[1] &= (uint8_t)~0x20U;
             memcpy(s_desired_15b_raw, frame.data, 8);
-            s_downlink_pending_ticks = 30;
+            s_downlink_pending_ticks = PSA_DOWNLINK_PENDING_TICKS;
             return hal_can_send(&frame);
         }
-        else if (setting_id == 0x02) { /* Directional Headlights */
+        else if (setting_id == 0x02) { /* Directional Headlights (B2[7]) */
             frame.id  = PSA_CAN_ID_BSI_PERSO_REQ_15B;
             frame.dlc = 8;
             memcpy(frame.data, (s_downlink_pending_ticks > 0) ? s_desired_15b_raw : (s_bsi_profile1_valid ? s_bsi_profile1_raw : s_desired_15b_raw), 8);
             frame.data[0] = 0x01;
-            if (val) frame.data[2] |= 0x80;
-            else     frame.data[2] &= ~0x80;
+            if (val) frame.data[2] |= 0x80U;
+            else     frame.data[2] &= (uint8_t)~0x80U;
             memcpy(s_desired_15b_raw, frame.data, 8);
-            s_downlink_pending_ticks = 30;
+            s_downlink_pending_ticks = PSA_DOWNLINK_PENDING_TICKS;
             return hal_can_send(&frame);
         }
         else if (setting_id == 0x03) { /* TPMS Calibration Pulse */
@@ -320,7 +352,18 @@ hal_status_t psa_car_config_apply_downlink(uint8_t cmd_id, uint8_t setting_id, u
             memcpy(frame.data, (s_downlink_pending_ticks > 0) ? s_desired_15b_raw : (s_bsi_profile1_valid ? s_bsi_profile1_raw : s_desired_15b_raw), 8);
             frame.data[0] = (uint8_t)((val & 0x03) + 1); /* Profile ID with bit 2 cleared */
             memcpy(s_desired_15b_raw, frame.data, 8);
-            s_downlink_pending_ticks = 30;
+            s_downlink_pending_ticks = PSA_DOWNLINK_PENDING_TICKS;
+            return hal_can_send(&frame);
+        }
+        else if (setting_id == 0x17) { /* Automatic Headlights / Auto Light (B2[4]) */
+            frame.id  = PSA_CAN_ID_BSI_PERSO_REQ_15B;
+            frame.dlc = 8;
+            memcpy(frame.data, (s_downlink_pending_ticks > 0) ? s_desired_15b_raw : (s_bsi_profile1_valid ? s_bsi_profile1_raw : s_desired_15b_raw), 8);
+            frame.data[0] = 0x01;
+            if (val) frame.data[2] |= 0x10U;
+            else     frame.data[2] &= (uint8_t)~0x10U;
+            memcpy(s_desired_15b_raw, frame.data, 8);
+            s_downlink_pending_ticks = PSA_DOWNLINK_PENDING_TICKS;
             return hal_can_send(&frame);
         }
         else if (setting_id == 0x24) { /* Zone Temp Sync (Mono/Dual) */
@@ -470,13 +513,17 @@ void psa_car_config_periodic_100ms(void) {
         s_downlink_pending_ticks--;
         if (s_downlink_pending_ticks == 0) {
             /* Timeout: BSI rejected requested setting or write failed.
-             * Revert desired 15B back to confirmed BSI state. */
-            memcpy(s_desired_15b_raw, s_bsi_profile1_raw, 8);
+             * Revert desired 15B back to confirmed BSI state (or cold-boot sentinel). */
+            if (s_bsi_profile1_valid) {
+                memcpy(s_desired_15b_raw, s_bsi_profile1_raw, 8);
 
-            vehicle_state_t *st_rw = (vehicle_state_t *)can_router_get_state();
-            if (st_rw) {
-                psa_decode_config_0x260(&st_rw->config, s_bsi_profile1_raw, 8);
-                st_rw->dirty.config = true;
+                vehicle_state_t *st_rw = (vehicle_state_t *)can_router_get_state();
+                if (st_rw) {
+                    psa_decode_config_0x260(&st_rw->config, s_bsi_profile1_raw, 8);
+                    st_rw->dirty.config = true;
+                }
+            } else {
+                memcpy(s_desired_15b_raw, s_cold_boot_15b_raw, 8);
             }
         }
     }

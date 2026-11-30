@@ -283,7 +283,8 @@ static void psa_decode_mdf_presence_profile(const can_frame_t *frame, vehicle_st
 
 static void psa_decode_bsi_profiles_0x260_profile(const can_frame_t *frame, vehicle_state_t *state) {
     if (!frame || !state || frame->dlc < 8) return;
-    if (frame->data[0] != 0x01) return;
+    /* Profile 1 valid: B0[2]==0 (valid), B0[1:0]==1 (Profile 1) */
+    if ((frame->data[0] & 0x07U) != 0x01U) return;
 
     psa_car_config_update_from_bsi(frame->data, frame->dlc);
     vehicle_config_t prev_cfg = state->config;

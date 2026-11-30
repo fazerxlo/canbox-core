@@ -432,9 +432,12 @@ void can_router_process_can(const can_frame_t *frame) {
     }
 
     // Immediately push car configuration / personalization updates on change
+    // Gate on active_profile_id != 0 so early 0x036 cluster_dimmer updates before first 0x260
+    // never emit all-zero 0x76/0x79 frames that flicker HU toggles OFF.
     if (s_current_state.dirty.config) {
         s_current_state.dirty.config = false;
-        if (memcmp(&s_current_state.config, &s_last_sent_state.config, sizeof(vehicle_config_t)) != 0) {
+        if (s_current_state.config.active_profile_id != 0 &&
+            memcmp(&s_current_state.config, &s_last_sent_state.config, sizeof(vehicle_config_t)) != 0) {
             hu_protocol_send_central_state1(&s_current_state.config);
             hu_protocol_send_central_state2(&s_current_state.config, &s_current_state);
             s_last_sent_state.config = s_current_state.config;

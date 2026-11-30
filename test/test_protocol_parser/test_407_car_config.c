@@ -94,9 +94,10 @@ void test_peugeot_407_car_config_vector4_bsi_to_uplink_0x76(void) {
     TEST_ASSERT_TRUE(cfg.drl_enabled);
     TEST_ASSERT_FALSE(cfg.auto_door_lock);
     TEST_ASSERT_FALSE(cfg.selective_boot_unlock);
-    TEST_ASSERT_TRUE(cfg.motorized_tailgate);
+    TEST_ASSERT_FALSE(cfg.motorized_tailgate); /* B1[5] is 0 in B1=0x03 (B5[7] is AAS Visual) */
     TEST_ASSERT_TRUE(cfg.parking_radar_enabled);
     TEST_ASSERT_TRUE(cfg.rear_wiper_reverse);
+    TEST_ASSERT_EQUAL_UINT8(0, cfg.ambient_lighting_level);
     TEST_ASSERT_EQUAL_UINT8(1, cfg.active_profile_id);
 
     /* Serialize to Hiworld Cmd 0x76 CentralState1:
@@ -151,57 +152,77 @@ void test_peugeot_407_car_config_vector4_bsi_to_uplink_0x76(void) {
     uint8_t feat1[2], feat2[8];
     psa_car_config_get_feature_enables(feat1, feat2);
 
-    /* Cmd 0x71: 0xA7 (0x80 Ambient | 0x20 AAS | 0x04 DRL | 0x03 Follow), 0xA8 (Wiper, AutoLock, SelectiveBoot) */
+    /* Cmd 0x71: 0x27 (0x20 AAS | 0x04 DRL | 0x03 Follow), 0x08 (Selective Unlock B2[7]) */
+    TEST_ASSERT_EQUAL_HEX8(0x27, feat1[0]);
+    TEST_ASSERT_EQUAL_HEX8(0x08, feat1[1]);
+
+    /* Cmd 0x72: 0x83 (0x80 Boot Lock B1[0] | 0x02 TPMS B5[4] | 0x01 Profile), B3=0x10 (Auto Light B2[0]) */
+    TEST_ASSERT_EQUAL_HEX8(0x83, feat2[0]);
+    TEST_ASSERT_EQUAL_HEX8(0x04, feat2[1]);
+    TEST_ASSERT_EQUAL_HEX8(0x10, feat2[3]);
+    TEST_ASSERT_EQUAL_HEX8(0x02, feat2[5]);
+
+    /* Full-equipment 0x361 vector: adds Ambiance B4[2], Directional B3[7], Rear Wiper B3[5], Auto Lock B2[6] */
+    const uint8_t can_data_361_full[6] = { 0x01, 0x01, 0xD1, 0xE0, 0x34, 0x10 };
+    psa_decode_config_0x361(can_data_361_full, sizeof(can_data_361_full));
+    psa_car_config_get_feature_enables(feat1, feat2);
     TEST_ASSERT_EQUAL_HEX8(0xA7, feat1[0]);
     TEST_ASSERT_EQUAL_HEX8(0xA8, feat1[1]);
-
-    /* Cmd 0x72: 0xC3 (0x80 Hinge | 0x40 Directional | 0x02 TPMS | 0x01 Profile) */
     TEST_ASSERT_EQUAL_HEX8(0xC3, feat2[0]);
-    TEST_ASSERT_EQUAL_HEX8(0x04, feat2[1]);
-    TEST_ASSERT_EQUAL_HEX8(0x02, feat2[5]);
+    TEST_ASSERT_EQUAL_HEX8(0x10, feat2[3]);
 }
 
 /* Extended Convenience & Personalization Settings Downlink */
 void test_peugeot_407_car_config_extended_settings_downlink(void) {
     setUp_peugeot_407_car_config();
 
-    /* Selective Door Unlocking (0x7B setting 0x04) */
+    /* Selective Door Unlocking (0x7B setting 0x04 -> B1[7]) */
     TEST_ASSERT_EQUAL_INT(HAL_STATUS_OK, psa_car_config_apply_downlink(0x7B, 0x04, 1));
     can_frame_t sent;
     TEST_ASSERT_TRUE(hal_can_native_get_last_sent_frame(&sent));
     TEST_ASSERT_EQUAL_HEX32(0x15B, sent.id);
     TEST_ASSERT_EQUAL_UINT8(8, sent.dlc);
     TEST_ASSERT_EQUAL_UINT8(0x01, sent.data[0]);
-    TEST_ASSERT_TRUE((sent.data[4] & 0x04) != 0);
+    TEST_ASSERT_TRUE((sent.data[1] & 0x80) != 0);
+    TEST_ASSERT_EQUAL_HEX8(0x00, sent.data[4]);
 
-    /* Ambient Lighting Brightness (0x7B setting 0x0A, level 12 with switch on) */
+    /* Ambiance / Mood Lighting (0x7B setting 0x0A -> B3[7], never touches B2) */
     hal_can_native_clear_sent_frame();
     TEST_ASSERT_EQUAL_INT(HAL_STATUS_OK, psa_car_config_apply_downlink(0x7B, 0x0A, 0x8C));
     TEST_ASSERT_TRUE(hal_can_native_get_last_sent_frame(&sent));
     TEST_ASSERT_EQUAL_HEX32(0x15B, sent.id);
-    TEST_ASSERT_EQUAL_UINT8(0x0C, sent.data[2] & 0x0F);
+    TEST_ASSERT_TRUE((sent.data[3] & 0x80) != 0);
+    TEST_ASSERT_EQUAL_HEX8(0x00, sent.data[2] & 0x0F);
 
-    /* Parking Radar AAS Toggle (0x7B setting 0x0B, mute = 0) */
+    /* Parking Radar AAS Toggle (0x7B setting 0x0B -> combined B5[7:6] = 0xC0) */
+    hal_can_native_clear_sent_frame();
+    TEST_ASSERT_EQUAL_INT(HAL_STATUS_OK, psa_car_config_apply_downlink(0x7B, 0x0B, 0x01));
+    TEST_ASSERT_TRUE(hal_can_native_get_last_sent_frame(&sent));
+    TEST_ASSERT_EQUAL_HEX32(0x15B, sent.id);
+    TEST_ASSERT_EQUAL_HEX8(0xC0, sent.data[5] & 0xC0);
+
     hal_can_native_clear_sent_frame();
     TEST_ASSERT_EQUAL_INT(HAL_STATUS_OK, psa_car_config_apply_downlink(0x7B, 0x0B, 0x00));
     TEST_ASSERT_TRUE(hal_can_native_get_last_sent_frame(&sent));
     TEST_ASSERT_EQUAL_HEX32(0x15B, sent.id);
-    TEST_ASSERT_EQUAL_UINT8(0x00, sent.data[5] & 0x40);
+    TEST_ASSERT_EQUAL_HEX8(0x00, sent.data[5] & 0xC0);
 
-    /* Auto Door Lock while Driving (0x7B setting 0x0C, on = 1) */
+    /* Auto Door Lock while Driving (0x7B setting 0x0C -> B1[4]) */
     hal_can_native_clear_sent_frame();
     TEST_ASSERT_EQUAL_INT(HAL_STATUS_OK, psa_car_config_apply_downlink(0x7B, 0x0C, 0x01));
     TEST_ASSERT_TRUE(hal_can_native_get_last_sent_frame(&sent));
     TEST_ASSERT_EQUAL_HEX32(0x15B, sent.id);
     TEST_ASSERT_EQUAL_UINT8(0x01, sent.data[0]);
-    TEST_ASSERT_TRUE((sent.data[4] & 0x08) != 0);
+    TEST_ASSERT_TRUE((sent.data[1] & 0x10) != 0);
+    TEST_ASSERT_EQUAL_HEX8(0x00, sent.data[4]);
 
-    /* Remote Boot Mode (0x7D setting 0x01) */
+    /* Boot Permanent Locking (0x7D setting 0x01 -> B1[5], must NOT touch B5[7]) */
     hal_can_native_clear_sent_frame();
     TEST_ASSERT_EQUAL_INT(HAL_STATUS_OK, psa_car_config_apply_downlink(0x7D, 0x01, 0x01));
     TEST_ASSERT_TRUE(hal_can_native_get_last_sent_frame(&sent));
     TEST_ASSERT_EQUAL_HEX32(0x15B, sent.id);
-    TEST_ASSERT_TRUE((sent.data[5] & 0x80) != 0);
+    TEST_ASSERT_TRUE((sent.data[1] & 0x20) != 0);
+    TEST_ASSERT_EQUAL_HEX8(0x00, sent.data[5] & 0x80);
 
     /* Directional Headlights (0x7D setting 0x02) */
     hal_can_native_clear_sent_frame();
@@ -247,6 +268,7 @@ void test_peugeot_407_car_config_central_state2_builder(void) {
     memset(&cfg, 0, sizeof(cfg));
     cfg.motorized_tailgate = true;
     cfg.directional_headlights = true;
+    cfg.auto_lighting_enabled = true;
     cfg.active_profile_id = 2;
     cfg.cluster_dimmer = 10;
 
@@ -265,10 +287,10 @@ void test_peugeot_407_car_config_central_state2_builder(void) {
     TEST_ASSERT_EQUAL_HEX8(0xC0, out[4]); /* 0x80 (tailgate) | 0x40 (directional) */
     TEST_ASSERT_EQUAL_HEX8(0x20, out[5]); /* Profile > 1 -> 0x20 */
     TEST_ASSERT_EQUAL_HEX8(0x28, out[6]); /* Dimmer 10 << 2 = 40 = 0x28 */
-    TEST_ASSERT_EQUAL_HEX8(0x10, out[7]); /* PA12.20 status byte 0x10 */
+    TEST_ASSERT_EQUAL_HEX8(0x10, out[7]); /* B3[4]: Auto Light ON */
     TEST_ASSERT_EQUAL_HEX8(0x00, out[8]);
     TEST_ASSERT_EQUAL_HEX8(0x00, out[9]);
-    TEST_ASSERT_EQUAL_HEX8(0x02, out[10]); /* Mono mode -> 0x02 */
+    TEST_ASSERT_EQUAL_HEX8(0x0A, out[10]); /* B6[3] Directional ON (0x08) | B6[1] Mono mode (0x02) */
     TEST_ASSERT_EQUAL_HEX8(0x00, out[11]); /* Reserved */
 
     /* Verify checksum */
@@ -276,6 +298,15 @@ void test_peugeot_407_car_config_central_state2_builder(void) {
     for (size_t i = 2; i < 12; i++) sum = (uint8_t)(sum + out[i]);
     uint8_t expected_cs = (uint8_t)((sum - 1) & 0xFF);
     TEST_ASSERT_EQUAL_HEX8(expected_cs, out[12]);
+
+    /* Verify Auto Light OFF and Directional Headlights OFF clear B3[4] and B6[3] */
+    cfg.auto_lighting_enabled = false;
+    cfg.directional_headlights = false;
+    len = build_hiworld_central_state2(&cfg, &st, out, sizeof(out));
+    TEST_ASSERT_EQUAL_UINT32(13, len);
+    TEST_ASSERT_EQUAL_HEX8(0x80, out[4]);
+    TEST_ASSERT_EQUAL_HEX8(0x00, out[7]);
+    TEST_ASSERT_EQUAL_HEX8(0x02, out[10]); /* Mono mode preserved, B6[3] cleared */
 }
 
 /* Boundary & Safe Guard Tests */
@@ -407,14 +438,14 @@ void test_peugeot_407_car_config_bsi_rejection_timeout(void) {
     can_frame_t f_ign = { .id = PSA_CAN_ID_REVERSE_IGNITION, .dlc = 8, .data = { 0, 0, 0, 0, 0x01 } };
     can_router_process_can(&f_ign);
 
-    /* 3. Run periodic timer for 29 ticks (2.9s): still pending optimistic 60s */
-    for (int i = 0; i < 29; i++) {
+    /* 3. Run periodic timer for 49 ticks (4.9s): still pending optimistic 60s */
+    for (int i = 0; i < 49; i++) {
         psa_car_config_periodic_100ms();
     }
     psa_car_config_get_cached(&cfg);
     TEST_ASSERT_EQUAL_UINT8(60, cfg.follow_me_home_sec);
 
-    /* 4. 30th tick (3.0s timeout reached): BSI never confirmed (still sending 15s).
+    /* 4. 50th tick (5.0s timeout reached): BSI never confirmed (still sending 15s).
      * Firmware reverts back to real BSI state (15s). */
     psa_car_config_periodic_100ms();
     psa_car_config_get_cached(&cfg);
@@ -465,10 +496,10 @@ void test_peugeot_407_virtual_mdf_periodic_broadcast(void) {
     TEST_ASSERT_EQUAL_UINT8(1, history[1].dlc);
     TEST_ASSERT_EQUAL_HEX8(0x10, history[1].data[0]);
 
-    /* Frame 3: 0x15B (DLC 8): Virtual MDF Profile 1 personalization */
+    /* Frame 3: 0x15B (DLC 8): Cold-boot sentinel before first valid 0x260 Profile 1 */
     TEST_ASSERT_EQUAL_HEX32(0x15B, history[2].id);
     TEST_ASSERT_EQUAL_UINT8(8, history[2].dlc);
-    const uint8_t exp_15b[] = { 0x01, 0x03, 0xB1, 0x40, 0x00, 0xD0, 0x00, 0x10 };
+    const uint8_t exp_15b[] = { 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
     TEST_ASSERT_EQUAL_HEX8_ARRAY(exp_15b, history[2].data, 8);
 
     /* Frame 4: 0x167 (DLC 8): Virtual MDF 100ms supervisory frame */
@@ -894,4 +925,263 @@ void test_peugeot_407_clim_1ed_combined_state_preservation(void) {
     TEST_ASSERT_EQUAL_INT(HAL_STATUS_OK, psa_car_config_apply_downlink(0x8A, 0x0B, 0xFF));
     TEST_ASSERT_TRUE(hal_can_native_get_last_sent_frame(&sent));
     TEST_ASSERT_EQUAL_HEX8(0x08, sent.data[0]); /* 0x18 ^ 0x10 = 0x08 */
+}
+
+/* Auto Light (Cmd 0x7D ID 0x17 -> 0x15B B2.4) and 0x260 -> 0x79 B3[4] roundtrip */
+void test_peugeot_407_car_config_auto_light_0x7d_0x17_roundtrip(void) {
+    setUp_peugeot_407_car_config();
+    can_router_init();
+    hu_protocol_set_active(HU_PROTOCOL_HIWORLD);
+
+    /* Seed BSI Profile 1 with Auto Light ON (B2 = 0xB1: directional=1, FMH=1/15s, auto_light=1) */
+    const uint8_t bsi_on[8] = { 0x01, 0x03, 0xB1, 0x40, 0x00, 0xD0, 0x00, 0x10 };
+    psa_car_config_update_from_bsi(bsi_on, 8);
+
+    /* 1. HU Downlink OFF: 5A A5 02 7D 17 00 95 */
+    hal_can_native_clear_sent_frame();
+    const uint8_t hu_off[] = { 0x5A, 0xA5, 0x02, 0x7D, 0x17, 0x00, 0x95 };
+    for (size_t i = 0; i < sizeof(hu_off); i++) {
+        hu_protocol_feed_byte(hu_off[i]);
+    }
+
+    can_frame_t sent;
+    TEST_ASSERT_TRUE(hal_can_native_get_last_sent_frame(&sent));
+    TEST_ASSERT_EQUAL_HEX32(0x15B, sent.id);
+    TEST_ASSERT_EQUAL_UINT8(8, sent.dlc);
+    TEST_ASSERT_EQUAL_HEX8(0x01, sent.data[0]);
+    TEST_ASSERT_EQUAL_HEX8(0xA1, sent.data[2]); /* Bit 4 cleared; directional (0x80) & FMH (0x21) preserved */
+
+    /* Feed BSI 0x260 echo -> verify 0x79 B3[4] = 0 and 0x76 B0[4] = 0 */
+    vehicle_config_t cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    psa_decode_config_0x260(&cfg, sent.data, 8);
+    TEST_ASSERT_FALSE(cfg.auto_lighting_enabled);
+
+    uint8_t out[16];
+    TEST_ASSERT_EQUAL_UINT32(13, build_hiworld_central_state2(&cfg, NULL, out, sizeof(out)));
+    TEST_ASSERT_EQUAL_HEX8(0x00, out[7] & 0x10);
+    TEST_ASSERT_EQUAL_UINT32(7, build_hiworld_central_state1(&cfg, out, sizeof(out)));
+    TEST_ASSERT_EQUAL_HEX8(0x00, out[4] & 0x10);
+
+    /* 2. HU Downlink ON: 5A A5 02 7D 17 01 96 */
+    hal_can_native_clear_sent_frame();
+    const uint8_t hu_on[] = { 0x5A, 0xA5, 0x02, 0x7D, 0x17, 0x01, 0x96 };
+    for (size_t i = 0; i < sizeof(hu_on); i++) {
+        hu_protocol_feed_byte(hu_on[i]);
+    }
+
+    TEST_ASSERT_TRUE(hal_can_native_get_last_sent_frame(&sent));
+    TEST_ASSERT_EQUAL_HEX32(0x15B, sent.id);
+    TEST_ASSERT_EQUAL_HEX8(0xB1, sent.data[2]); /* Bit 4 set */
+
+    psa_decode_config_0x260(&cfg, sent.data, 8);
+    TEST_ASSERT_TRUE(cfg.auto_lighting_enabled);
+    TEST_ASSERT_EQUAL_UINT32(13, build_hiworld_central_state2(&cfg, NULL, out, sizeof(out)));
+    TEST_ASSERT_EQUAL_HEX8(0x10, out[7] & 0x10);
+}
+
+/* Adaptive / Directional Headlights (Cmd 0x7B ID 0x26 & legacy 0x7D ID 0x02 -> 0x15B B2.7) and 0x260 -> 0x79 B6[3] */
+void test_peugeot_407_car_config_adaptive_headlights_0x7b_0x26_roundtrip(void) {
+    setUp_peugeot_407_car_config();
+    can_router_init();
+    hu_protocol_set_active(HU_PROTOCOL_HIWORLD);
+
+    const uint8_t bsi_on[8] = { 0x01, 0x03, 0xB1, 0x40, 0x00, 0xD0, 0x00, 0x10 };
+    psa_car_config_update_from_bsi(bsi_on, 8);
+
+    /* 1. HU Downlink OFF: 5A A5 02 7B 26 00 A2 */
+    hal_can_native_clear_sent_frame();
+    const uint8_t hu_off[] = { 0x5A, 0xA5, 0x02, 0x7B, 0x26, 0x00, 0xA2 };
+    for (size_t i = 0; i < sizeof(hu_off); i++) {
+        hu_protocol_feed_byte(hu_off[i]);
+    }
+
+    can_frame_t sent;
+    TEST_ASSERT_TRUE(hal_can_native_get_last_sent_frame(&sent));
+    TEST_ASSERT_EQUAL_HEX32(0x15B, sent.id);
+    TEST_ASSERT_EQUAL_UINT8(8, sent.dlc);
+    TEST_ASSERT_EQUAL_HEX8(0x31, sent.data[2]); /* Bit 7 cleared; FMH (0x21) & auto_light (0x10) preserved */
+
+    vehicle_config_t cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    psa_decode_config_0x260(&cfg, sent.data, 8);
+    TEST_ASSERT_FALSE(cfg.directional_headlights);
+
+    vehicle_state_t st;
+    memset(&st, 0, sizeof(st));
+    st.climate.dual_mode = false; /* Mono -> B6[1] = 0x02 */
+
+    uint8_t out[16];
+    TEST_ASSERT_EQUAL_UINT32(13, build_hiworld_central_state2(&cfg, &st, out, sizeof(out)));
+    TEST_ASSERT_EQUAL_HEX8(0x02, out[10]); /* B6[3] = 0, B6[1] = 1 */
+
+    /* 2. HU Downlink ON: 5A A5 02 7B 26 01 A3 */
+    hal_can_native_clear_sent_frame();
+    const uint8_t hu_on[] = { 0x5A, 0xA5, 0x02, 0x7B, 0x26, 0x01, 0xA3 };
+    for (size_t i = 0; i < sizeof(hu_on); i++) {
+        hu_protocol_feed_byte(hu_on[i]);
+    }
+
+    TEST_ASSERT_TRUE(hal_can_native_get_last_sent_frame(&sent));
+    TEST_ASSERT_EQUAL_HEX32(0x15B, sent.id);
+    TEST_ASSERT_EQUAL_HEX8(0xB1, sent.data[2]); /* Bit 7 set */
+
+    psa_decode_config_0x260(&cfg, sent.data, 8);
+    TEST_ASSERT_TRUE(cfg.directional_headlights);
+    TEST_ASSERT_EQUAL_UINT32(13, build_hiworld_central_state2(&cfg, &st, out, sizeof(out)));
+    TEST_ASSERT_EQUAL_HEX8(0x0A, out[10]); /* B6[3] = 1 (0x08) | B6[1] = 1 (0x02) */
+
+    /* 3. Legacy 0x7D ID 0x02 compatibility preserved */
+    hal_can_native_clear_sent_frame();
+    TEST_ASSERT_EQUAL_INT(HAL_STATUS_OK, psa_car_config_apply_downlink(0x7D, 0x02, 0x00));
+    TEST_ASSERT_TRUE(hal_can_native_get_last_sent_frame(&sent));
+    TEST_ASSERT_EQUAL_HEX32(0x15B, sent.id);
+    TEST_ASSERT_EQUAL_HEX8(0x31, sent.data[2]);
+}
+
+/* Follow-Me-Home (Cmd 0x7B ID 0x06 val 0..3 -> 0x15B -> 0x260 -> 0x76 B1[1:0]) & 0x361 isolation */
+void test_peugeot_407_car_config_fmh_0x7b_0x06_all_values_roundtrip(void) {
+    setUp_peugeot_407_car_config();
+    can_router_init();
+
+    /* Cold-boot B2 = 0x00 -> exact verified values 0x00, 0x21, 0x22, 0x24 */
+    const uint8_t expected_b2[4] = { 0x00, 0x21, 0x22, 0x24 }; /* 0=OFF, 1=15s, 2=30s, 3=60s */
+    const uint8_t expected_sec[4] = { 0, 15, 30, 60 };
+
+    for (uint8_t val = 0; val <= 3; val++) {
+        hal_can_native_clear_sent_frame();
+        TEST_ASSERT_EQUAL_INT(HAL_STATUS_OK, psa_car_config_apply_downlink(0x7B, 0x06, val));
+
+        can_frame_t sent;
+        TEST_ASSERT_TRUE(hal_can_native_get_last_sent_frame(&sent));
+        TEST_ASSERT_EQUAL_HEX32(0x15B, sent.id);
+        TEST_ASSERT_EQUAL_UINT8(8, sent.dlc);
+        TEST_ASSERT_EQUAL_HEX8(0x01, sent.data[0]);
+        TEST_ASSERT_EQUAL_HEX8(expected_b2[val], sent.data[2]);
+
+        /* Echo 0x15B payload back as BSI 0x260 Profile 1 -> verify 0x76 B1[1:0] == val */
+        vehicle_config_t cfg;
+        memset(&cfg, 0, sizeof(cfg));
+        psa_decode_config_0x260(&cfg, sent.data, 8);
+        TEST_ASSERT_EQUAL(val != 0, cfg.follow_me_home);
+        TEST_ASSERT_EQUAL_UINT8(expected_sec[val], cfg.follow_me_home_sec);
+
+        uint8_t out[16];
+        TEST_ASSERT_EQUAL_UINT32(7, build_hiworld_central_state1(&cfg, out, sizeof(out)));
+        TEST_ASSERT_EQUAL_HEX8(val, out[5] & 0x03);
+    }
+
+    /* Verify 0x361 only updates feature enables and never injects 0x361 or mutates active state */
+    hal_can_native_clear_sent_frame();
+    const uint8_t can_361[6] = { 0x01, 0x01, 0x00, 0x00, 0x00, 0x00 };
+    can_frame_t f361 = { .id = 0x361, .dlc = 6 };
+    memcpy(f361.data, can_361, 6);
+    can_router_process_can(&f361);
+
+    can_frame_t sent;
+    TEST_ASSERT_FALSE(hal_can_native_get_last_sent_frame(&sent));
+}
+
+/* Ambiance Lighting (Cmd 0x7B ID 0x0A -> B3[7]) must never clobber FMH B2[3:0] */
+void test_peugeot_407_car_config_ambiance_b3_7_no_fmh_clobber(void) {
+    setUp_peugeot_407_car_config();
+    can_router_init();
+
+    /* Seed BSI Profile 1 with FMH 60s (B2=0xB4) and DRL ON (B3=0x40), Ambiance OFF */
+    const uint8_t bsi_seed[8] = { 0x01, 0x03, 0xB4, 0x40, 0x00, 0xD0, 0x00, 0x10 };
+    psa_car_config_update_from_bsi(bsi_seed, 8);
+
+    /* Toggle Ambiance ON with val=0x8C -> B3[7] set, B2 untouched (still 0xB4) */
+    hal_can_native_clear_sent_frame();
+    TEST_ASSERT_EQUAL_INT(HAL_STATUS_OK, psa_car_config_apply_downlink(0x7B, 0x0A, 0x8C));
+    can_frame_t sent;
+    TEST_ASSERT_TRUE(hal_can_native_get_last_sent_frame(&sent));
+    TEST_ASSERT_EQUAL_HEX8(0xB4, sent.data[2]);
+    TEST_ASSERT_EQUAL_HEX8(0xC0, sent.data[3]); /* B3[7] Ambiance | B3[6] DRL */
+
+    vehicle_config_t cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    psa_decode_config_0x260(&cfg, sent.data, 8);
+    TEST_ASSERT_EQUAL_UINT8(1, cfg.ambient_lighting_level);
+    TEST_ASSERT_EQUAL_UINT8(60, cfg.follow_me_home_sec);
+
+    uint8_t out[16];
+    TEST_ASSERT_EQUAL_UINT32(7, build_hiworld_central_state1(&cfg, out, sizeof(out)));
+    TEST_ASSERT_TRUE((out[4] & 0x08) != 0); /* Cmd 0x76 B0[3] Ambient active */
+
+    /* Toggle Ambiance OFF with val=0x00 -> B3[7] cleared, B2 still 0xB4, B3[6] preserved */
+    hal_can_native_clear_sent_frame();
+    TEST_ASSERT_EQUAL_INT(HAL_STATUS_OK, psa_car_config_apply_downlink(0x7B, 0x0A, 0x00));
+    TEST_ASSERT_TRUE(hal_can_native_get_last_sent_frame(&sent));
+    TEST_ASSERT_EQUAL_HEX8(0xB4, sent.data[2]);
+    TEST_ASSERT_EQUAL_HEX8(0x40, sent.data[3]);
+}
+
+/* Door Locks & Boot Lock (B1[7], B1[5], B1[4]) roundtrip without touching B4 or B5[7] */
+void test_peugeot_407_car_config_door_boot_b1_roundtrip(void) {
+    setUp_peugeot_407_car_config();
+    can_router_init();
+
+    const uint8_t bsi_seed[8] = { 0x01, 0x03, 0xB1, 0x40, 0x00, 0xD0, 0x00, 0x10 };
+    psa_car_config_update_from_bsi(bsi_seed, 8);
+
+    /* Enable Selective Unlock (B1[7]), Boot Permanent Lock (B1[5]), Auto Door Lock (B1[4]) */
+    TEST_ASSERT_EQUAL_INT(HAL_STATUS_OK, psa_car_config_apply_downlink(0x7B, 0x04, 1));
+    TEST_ASSERT_EQUAL_INT(HAL_STATUS_OK, psa_car_config_apply_downlink(0x7D, 0x01, 1));
+    TEST_ASSERT_EQUAL_INT(HAL_STATUS_OK, psa_car_config_apply_downlink(0x7B, 0x0C, 1));
+
+    can_frame_t sent;
+    TEST_ASSERT_TRUE(hal_can_native_get_last_sent_frame(&sent));
+    TEST_ASSERT_EQUAL_HEX32(0x15B, sent.id);
+    TEST_ASSERT_EQUAL_HEX8(0xB3, sent.data[1]); /* 0x80 | 0x20 | 0x10 | 0x03 */
+    TEST_ASSERT_EQUAL_HEX8(0x00, sent.data[4]); /* B4 unused by RT4 */
+    TEST_ASSERT_EQUAL_HEX8(0xD0, sent.data[5]); /* B5 untouched */
+
+    vehicle_config_t cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    psa_decode_config_0x260(&cfg, sent.data, 8);
+    TEST_ASSERT_TRUE(cfg.selective_boot_unlock);
+    TEST_ASSERT_TRUE(cfg.motorized_tailgate);
+    TEST_ASSERT_TRUE(cfg.auto_door_lock);
+    TEST_ASSERT_TRUE(cfg.parking_radar_enabled);
+
+    /* Disable all three and confirm B1 returns to 0x03 */
+    TEST_ASSERT_EQUAL_INT(HAL_STATUS_OK, psa_car_config_apply_downlink(0x7B, 0x04, 0));
+    TEST_ASSERT_EQUAL_INT(HAL_STATUS_OK, psa_car_config_apply_downlink(0x7D, 0x01, 0));
+    TEST_ASSERT_EQUAL_INT(HAL_STATUS_OK, psa_car_config_apply_downlink(0x7B, 0x0C, 0));
+    TEST_ASSERT_TRUE(hal_can_native_get_last_sent_frame(&sent));
+    TEST_ASSERT_EQUAL_HEX8(0x03, sent.data[1]);
+}
+
+/* Physical MDF presence & 0x361 B0[3] config inhibit guards + 0x260 B0[2:0] validation */
+void test_peugeot_407_car_config_mdf_and_inhibit_guards(void) {
+    setUp_peugeot_407_car_config();
+    can_router_init();
+
+    /* 1. Invalid 0x260 B0 (bit 2 set = 0x05 or 0x07) must not validate s_bsi_profile1_valid */
+    const uint8_t bsi_invalid[8] = { 0x05, 0x03, 0xB1, 0x40, 0x00, 0xD0, 0x00, 0x10 };
+    psa_car_config_update_from_bsi(bsi_invalid, 8);
+    TEST_ASSERT_FALSE(psa_car_config_is_cached_valid());
+
+    /* 2. BSI config change inhibit (0x361 B0[3] = 0x08) blocks downlink */
+    const uint8_t can_361_inhibit[6] = { 0x09, 0x01, 0x91, 0x40, 0x30, 0x10 };
+    psa_decode_config_0x361(can_361_inhibit, 6);
+    hal_can_native_clear_sent_frame();
+    TEST_ASSERT_EQUAL_INT(HAL_STATUS_ERROR, psa_car_config_apply_downlink(0x7B, 0x05, 1));
+    can_frame_t sent;
+    TEST_ASSERT_FALSE(hal_can_native_get_last_sent_frame(&sent));
+
+    /* Clear inhibit -> downlink succeeds */
+    const uint8_t can_361_ok[6] = { 0x01, 0x01, 0x91, 0x40, 0x30, 0x10 };
+    psa_decode_config_0x361(can_361_ok, 6);
+    TEST_ASSERT_EQUAL_INT(HAL_STATUS_OK, psa_car_config_apply_downlink(0x7B, 0x05, 1));
+    TEST_ASSERT_TRUE(hal_can_native_get_last_sent_frame(&sent));
+
+    /* 3. Physical MDF present (0x525 seen) blocks downlink immediately */
+    can_frame_t frame_525 = { .id = PSA_CAN_ID_MDF_DIAG_525, .dlc = 8, .data = { 0x00, 0x88, 0x40 } };
+    can_router_process_can(&frame_525);
+    TEST_ASSERT_TRUE(psa_car_config_is_mdf_present());
+    hal_can_native_clear_sent_frame();
+    TEST_ASSERT_EQUAL_INT(HAL_STATUS_ERROR, psa_car_config_apply_downlink(0x7B, 0x05, 0));
+    TEST_ASSERT_FALSE(hal_can_native_get_last_sent_frame(&sent));
 }

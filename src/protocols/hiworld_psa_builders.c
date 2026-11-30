@@ -742,15 +742,18 @@ size_t build_hiworld_central_state2(const vehicle_config_t *cfg, const vehicle_s
     /* Byte 2: Cluster dimmer (0x036 B3[3:0] << 2, e.g. 0x0F << 2 = 0x3C) */
     out[6] = (uint8_t)((cfg->cluster_dimmer & 0x0F) << 2);
 
-    /* Byte 3: Door / Window / ESP status (matches PA12.20 0x10) */
-    out[7] = 0x10;
+    /* Byte 3: Bit 4 = Automatic Headlights / Auto Light (0x260 B2.4) */
+    out[7] = cfg->auto_lighting_enabled ? 0x10 : 0x00;
 
     /* Bytes 4 & 5: Unused ADAS */
     out[8] = 0x00;
     out[9] = 0x00;
 
-    /* Byte 6: Climate Dual/Mono Sync (0x02=Mono, 0x00=Dual) */
-    out[10] = (st && !st->climate.dual_mode) ? 0x02 : 0x00;
+    /* Byte 6: Bit 3 = Adaptive/Directional Headlights (0x260 B2.7), Bit 1 = Climate Dual/Mono Sync (0x02=Mono, 0x00=Dual) */
+    uint8_t b6 = 0;
+    if (cfg->directional_headlights)  b6 |= 0x08;
+    if (st && !st->climate.dual_mode) b6 |= 0x02;
+    out[10] = b6;
 
     /* Byte 7: Reserved */
     out[11] = 0x00;

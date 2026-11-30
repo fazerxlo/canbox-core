@@ -126,26 +126,26 @@ v                                                     |
 ### 1.3 BSI State Caching, Periodic `0x15B` & Ground Truth Synchronization
 
 Hardware bench captures (`mdf_trace.log`, `dump_mdf_stalk_trip.log`) and live BSI ablation testing on `can0` prove the exact operational model between the factory PSA Multifunction Display (MDF / EMF-C), BSI, and aftermarket CAN box:
-- **OEM EMF-C MDF Behavior & `0x167` 10 Hz + Menu Session Gate:**
+- **OEM EMF-C / RT4 SW 8.31 Behavior & `0x167` 10 Hz + `0x15B` 500 ms Commit Model:**
   - The physical EMF-C / RT4 display broadcasts **`0x167` (`TRAME_GENERALE_EMF`, DLC 8, canonical idle `08 06 FF FF 7F FF 00 00` per RT4 SW 8.31 `MSG_Emission_Default_Values_Tab[8]`) continuously at 100 ms (10 Hz)** and **`0x15B` (`MSG_BSI_PERSO_REQ`, DLC 8) continuously at 500 ms (2.0 Hz)**.
-  - **Critical BSI Gate:** The Peugeot 407 BSI monitors `0x167` with a ~500 ms supervision timeout and requires **BOTH** `0x167` @ **100 ms (10 Hz)** **AND** the menu session handshake (`0x0DF` start + `0x3E5` OK pulse) to commit `0x15B` (`Byte 0 = 0x01`) writes to EEPROM. Bare `0x15B` frames without `0x167` @ 10 Hz or without the menu session are silently ignored by physical BSI.
-  - **MDF Exclusion & Bitmask Rules (`CASE-002`):** Always gate `psa_car_config_apply_downlink()` (`0x15B`/`0x1ED`) on `!psa_car_config_is_mdf_present()` so OpenCanbox never collides with a physical EMF display on `can0`. Ensure `Cmd 0x7B` Setting `0x0A` (ambient lighting) & `0x06` (FMH) do not clobber `0x15B` `B2[2:0]` (`15s=bit 0, 30s=bit 1, 60s=bit 2, OFF=bit 5`).
-  - **`0x15B` Byte 0 Bit 2 (`0x04` $\to$ `0x05`) is an Init/Invalidation Flag, NOT a Write Strobe:** At cold power-on before receiving `0x260`, EMF-C emits `0x15B#0500000000000000` (`Byte 0 = 0x05`) to tell the BSI not to overwrite EEPROM with uninitialized RAM. Once synchronized, valid personalization writes always use `Byte 0 = 0x01` (Profile 1, Bit 2 cleared); sending `Byte 0 = 0x05` is ignored by the BSI.
-  - **`0x260` 3-Profile Multiplexing (1.5 s Cycle):** The BSI broadcasts `0x260` every 500 ms, cycling round-robin through Profile 1 (`01 03 ...`), Profile 2 (`02 03 ...`), and Profile 3 (`03 03 ...`). Thus, Profile 1 (`data[0] == 0x01`) updates once every **1500 ms (1.5 s)**.
+  - **Verified Physical BSI Commit Gate (13/14 Bench PASS):** Pure `0x167` (`08 06 FF FF 7F FF 00 00` @ **100 ms / 10 Hz**) + `0x15B` (`01 <B1..B7>` @ **500 ms**) commits personalization settings directly to physical Peugeot 407 BSI EEPROM **without** any `0x0DF`/`0x3E5` menu session handshake. Bare `0x15B` frames without `0x167` @ 10 Hz are ignored by physical BSI.
+  - **MDF Exclusion, Inhibit & Bitmask Rules (`C-018`):** `psa_car_config_apply_downlink()` returns `HAL_STATUS_ERROR` immediately if `psa_car_config_is_mdf_present()` is true (preventing bus collision with a physical EMF display on `can0`) or if `s_cached_0x361_valid && (s_cached_0x361_raw[0] & 0x08)` (BSI config change inhibit). `Cmd 0x7B` Setting `0x0A` (Ambiance Lighting) toggles `B3[7]` (`0x80`) and never touches `B2[3:0]` (FMH delay).
+  - **Cold-Boot `0x15B` Safety (`0x07` Sentinel):** At cold power-on before receiving the first valid `0x260` Profile 1 frame (`(data[0] & 0x07) == 0x01`, i.e., `B0[2]==0, B0[1:0]==1`), OpenCanbox initializes `s_desired_15b_raw` to `{ 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 }` so the BSI does not overwrite EEPROM with uninitialized RAM. Once synchronized, valid personalization writes always use `Byte 0 = 0x01` (Profile 1, Bit 2 cleared); frames with Bit 2 set (`0x05`, `0x07`) are ignored by the BSI.
+  - **`0x260` 3-Profile Multiplexing (1.5 s Cycle):** The BSI broadcasts `0x260` every 500 ms, cycling round-robin through Profile 1 (`01 03 ...`), Profile 2 (`02 03 ...`), and Profile 3 (`03 03 ...`). Thus, Profile 1 (`(data[0] & 0x07) == 0x01`) updates once every **1500 ms (1.5 s)**.
 - **OpenCanbox Virtual MDF & Coexistence Architecture:**
   - When no physical MDF is present on the bus (3000 ms timeout on `0x525`), OpenCanbox enters **Virtual MDF mode** and broadcasts the required display supervision frames:
     - `0x167` (`DLC 8`: `08 06 FF FF 7F FF 00 00` at **100 ms / 10 Hz** - MFD presence watchdog & active trip page supervisory frame; `B4..B5 = 0x7FFF` static unavailable sentinel)
-    - `0x15B` (`DLC 8`: `01 03 ...` at 500 ms - Profile 1 personalization supervisory demand)
-    - `0x0DF` (`DLC 3`: `10 00 50` at 500 ms - display status)
+    - `0x15B` (`DLC 8`: `07 00 00 00 00 00 00 00` cold-boot, then `01 <B1..B7>` at 500 ms - Profile 1 personalization supervisory demand)
+    - `0x0DF` (`DLC 3`: `10 00 50` at 500 ms - display status, required for Climate ECU `0x1ED` acceptance)
     - `0x1ED` (`DLC 1`: climate sync at 500 ms)
     - `0x525` (`DLC 8`: `05 00 01 00 00 00 00 00` at 1000 ms - presence / diagnostic heartbeat)
     - `0x3F6` (`DLC 7`: `00 00 <cnt> 00 00 C0 01` at 1000 ms - cluster trip supervision)
   - When a physical MDF is connected and broadcasts `0x525`, OpenCanbox suppresses all Virtual MDF frames (`0x15B`, `0x0DF`, `0x1ED`, `0x525`, `0x3F6`, `0x167`) and ISO-TP Flow Control within 100 ms.
 - **Ground Truth & Rejection Handling:**
   - BSI `0x260` Profile 1 is the vehicle ground truth.
-  - When Android HU sends a downlink (`Cmd 0x7B` / `0x7D`), OpenCanbox immediately transmits `0x15B` and sustains it every 500 ms (with `0x167` at 100 ms) for up to 3.0s (`s_downlink_pending_ticks = 30`, covering two full 1.5s Profile 1 `0x260` cycles).
-  - If BSI accepts: BSI updates `0x260` Profile 1 within the next 1.5s cycle (~500–1500 ms), latching is confirmed, and HU receives confirmed settings via `Cmd 0x76` & `0x79`.
-  - If BSI rejects: after 3.0s without BSI confirmation, the pending write times out. OpenCanbox reverts its desired state back to the confirmed BSI `0x260` state and pushes the real BSI state to Android HU via `Cmd 0x76` & `0x79`, guaranteeing that the HU UI never remains stuck showing invalid/uncommitted settings.
+  - When Android HU sends a downlink (`Cmd 0x7B` / `0x7D`), OpenCanbox immediately transmits `0x15B` and sustains it every 500 ms (with `0x167` at 100 ms) for up to **5.0 s** (`s_downlink_pending_ticks = 50`, covering slow physical BSI commits such as `selective_unlock` at 3.46 s).
+  - If BSI accepts: BSI updates `0x260` Profile 1 (~450–3500 ms depending on setting), latching is confirmed, and HU receives confirmed settings via `Cmd 0x76` & `0x79`.
+  - If BSI rejects: after 5.0 s without BSI confirmation, the pending write times out. OpenCanbox reverts its desired state back to the confirmed BSI `0x260` state (or cold-boot `0x07` sentinel if never synchronized) and pushes the real BSI state to Android HU via `Cmd 0x76` & `0x79`, guaranteeing that the HU UI never remains stuck showing invalid/uncommitted settings.
 
 ---
 
@@ -210,12 +210,13 @@ When the user taps an option on Android, the headunit sends a serial command to 
 | Setting Name | Cmd | Setting ID (Hex) | Setting ID (Dec) | Android Payload Values | Target PSA Frame & Bitfield | Injected CAN Action |
 |:---|:---:|:---:|:---:|:---|:---|:---|
 | **Rear Wiper on Reverse** | `0x7B` | `0x01` | `1` | `0` = Off, `1` = On | `0x15B` Byte 5 Bit 4 (`0x10`) | `data[5] = (data[5] & ~0x10) \| (val ? 0x10 : 0x00)` |
-| **Selective Door Unlock** | `0x7B` | `0x04` | `4` | `0` = All Doors, `1` = Driver Only | `0x15B` Byte 4 Bit 2 (`0x04`) | `data[4] = (data[4] & ~0x04) \| (val ? 0x04 : 0x00)` |
+| **Selective Door Unlock** | `0x7B` | `0x04` | `4` | `0` = All Doors, `1` = Driver Only | `0x15B` Byte 1 Bit 7 (`0x80`) | `data[1] = (data[1] & ~0x80) \| (val ? 0x80 : 0x00)` |
 | **Daytime Running (DRL)** | `0x7B` | `0x05` | `5` | `0` = Disabled, `1` = Enabled | `0x15B` Byte 3 Bit 6 (`0x40`) | `data[3] = (data[3] & ~0x40) \| (val ? 0x40 : 0x00)` |
-| **Follow-Me-Home Delay** | `0x7B` | `0x06` | `6` | `0` = 0s (Off)<br>`1` = 15s<br>`2` = 30s<br>`3` = 60s | `0x15B` Byte 2 Bit 5 (`0x20`) &<br>`0x15B` Byte 2 Bits 2..0 | `data[2] &= ~0x27;`<br>If `val == 1`: `data[2] \|= (0x20 \| 0x01);`<br>Else if `val == 2`: `data[2] \|= (0x20 \| 0x02);`<br>Else if `val == 3`: `data[2] \|= (0x20 \| 0x04);`<br>Else: `data[2] \|= 0x01;` |
-| **Ambient Mood Brightness** | `0x7B` | `0x0A` | `10` | `0x80 \| (brightness & 0x0F)`<br>Bit 7: Switch (1=On, 0=Off)<br>Bits 3..0: Level (0..15) | `0x15B` Byte 2 Bits 3..0 | If `val & 0x80`:<br>`data[2] = (data[2] & 0xF0) \| (val & 0x0F);`<br>Else:<br>`data[2] = (data[2] & 0xF0);` |
-| **Parking Radar (AAS) Toggle**| `0x7B` | `0x0B` | `11` | `0` = Muted/Off, `1` = Enabled | `0x15B` Byte 5 Bit 6 (`0x40`) | `data[5] = (data[5] & ~0x40) \| (val ? 0x40 : 0x00)` |
-| **Auto Door Lock Driving** | `0x7B` | `0x0C` | `12` | `0` = Off, `1` = On ($>10\text{ km/h}$) | `0x15B` Byte 4 Bit 3 (`0x08`) | `data[4] = (data[4] & ~0x08) \| (val ? 0x08 : 0x00)` |
+| **Follow-Me-Home Delay** | `0x7B` | `0x06` | `6` | `0` = 0s (Off)<br>`1` = 15s<br>`2` = 30s<br>`3` = 60s | `0x15B` Byte 2 Bit 5 (`0x20`) &<br>`0x15B` Byte 2 Bits 3..0 (`0x0F`) | `data[2] &= ~0x2F;`<br>If `val == 1`: `data[2] \|= 0x21;`<br>Else if `val == 2`: `data[2] \|= 0x22;`<br>Else if `val == 3`: `data[2] \|= 0x24;`<br>Else (`0`): `0x00` (OFF) |
+| **Ambiance / Mood Lighting** | `0x7B` | `0x0A` | `10` | `0` = Off, non-zero (e.g. `1` or `0x80\|lvl`) = On | `0x15B` Byte 3 Bit 7 (`0x80`) | `data[3] = (data[3] & ~0x80) \| (val ? 0x80 : 0x00)` *(never touches `B2`)* |
+| **Parking Radar (AAS) Toggle**| `0x7B` | `0x0B` | `11` | `0` = Muted/Off, `1` = Enabled | `0x15B` Byte 5 Bits 7..6 (`0xC0`: Visual + Audible) | `data[5] = (data[5] & ~0xC0) \| (val ? 0xC0 : 0x00)` |
+| **Auto Door Lock Driving** | `0x7B` | `0x0C` | `12` | `0` = Off, `1` = On ($>10\text{ km/h}$) | `0x15B` Byte 1 Bit 4 (`0x10`) | `data[1] = (data[1] & ~0x10) \| (val ? 0x10 : 0x00)` |
+| **Adaptive / Directional Headlights** | `0x7B` | `0x26` | `38` | `0` = Close/Off, `1` = Open/On | `0x15B` Byte 2 Bit 7 (`0x80`) | `data[2] = (data[2] & ~0x80) \| (val ? 0x80 : 0x00)` |
 
 ---
 
@@ -223,11 +224,12 @@ When the user taps an option on Android, the headunit sends a serial command to 
 
 | Setting Name | Cmd | Setting ID (Hex) | Setting ID (Dec) | Android Payload Values | Target PSA Frame & Bitfield | Injected CAN Action |
 |:---|:---:|:---:|:---:|:---|:---|:---|
-| **Remote Boot Mode** | `0x7D` | `0x01` | `1` | `0` = Full Car, `1` = Boot Only | `0x15B` Byte 5 Bit 7 (`0x80`) | `data[5] = (data[5] & ~0x80) \| (val ? 0x80 : 0x00)` |
+| **Boot Permanent Locking** | `0x7D` | `0x01` | `1` | `0` = Off, `1` = Boot Permanently Locked | `0x15B` Byte 1 Bit 5 (`0x20`) | `data[1] = (data[1] & ~0x20) \| (val ? 0x20 : 0x00)` |
 | **Directional Headlights** | `0x7D` | `0x02` | `2` | `0` = Off, `1` = Adaptive Xenon On | `0x15B` Byte 2 Bit 7 (`0x80`) | `data[2] = (data[2] & ~0x80) \| (val ? 0x80 : 0x00)` |
 | **TPMS Re-Learn Trigger** | `0x7D` | `0x03` | `3` | `1` = Pulse Trigger | `0x221` (Demands EMF) | Injects one-shot `0x221` with Byte 3 = `0x10` |
 | **Driver Profile Select** | `0x7D` | `0x0B` | `11` | `0` = Profile 1, `1` = Profile 2, `2` = Profile 3 | `0x15B` (`MSG_BSI_PERSO_REQ`) | Injects `0x15B#0[prof]...` (`prof` = `(val & 0x03) + 1`) |
 | **Backlight Dimmer** | `0x7D` | `0x0E` | `14` | `0 \dots 15` | `0x036` (Dimmer Level) | Update cluster dimmer state |
+| **Auto Light (Auto Headlights)** | `0x7D` | `0x17` | `23` | `0` = Off, `1` = On | `0x15B` Byte 2 Bit 4 (`0x10`) | `data[2] = (data[2] & ~0x10) \| (val ? 0x10 : 0x00)` |
 | **Zone Temp Mono/Sync** | `0x7D` | `0x24` | `36` | `0` = Dual, `1` = Mono / SYNC | `0x1ED` (`DEMANDES_AFFICHEUR_CLIM`) | Updates `0x1ED` Byte 0 Bit 4 (`0x10`) |
 
 ---
@@ -295,12 +297,13 @@ OpenCanbox broadcasts current settings to the Android Head Unit immediately upon
   - `Bits 5..2` (`0x3C`): Cluster Dimmer Backlight level ($0 \dots 15 \ll 2$, mapped from `0x036` Byte 3 **Bits 3..0** `data[3] & 0x0F`; e.g., `0x0F << 2 = 0x3C`)
   - `Bit 1`: Tailgate Motorized Status
 - **Byte 3:**
-  - `Bit 4` (`0x10`): Door / Window / ESP status bit on OEM PA12.20 (`0x10`)
+  - `Bit 4` (`0x10`): Automatic Headlights / Auto Light (`1` = On, `0` = Off, mapped from `0x260` Byte 2 Bit 4 `0x10`)
   - `Bit 2` (`0x04`): Traction Control / ESP Status (`1` = On)
   - `Bit 1` (`0x02`): Power Mirror Auto-Fold (`1` = Enabled, mapped from BSI)
 - **Bytes 4..5:**
   - Reserved / Modern ADAS fields (set to `0x00`)
 - **Byte 6:**
+  - `Bit 3` (`0x08`): Adaptive / Directional Headlights (`1` = Open/On, `0` = Close/Off, mapped from `0x260` Byte 2 Bit 7 `0x80`)
   - `Bits 2..1`: Zone Temperature Mode:
     - `0x00` = Dual Independent Zones
     - `0x02` = Mono / Synchronized Passenger Zone
@@ -319,25 +322,31 @@ OpenCanbox broadcasts current settings to the Android Head Unit immediately upon
 - **Direction:** BSI $\longrightarrow$ Displays / CAN Box
 - **Purpose:** Advertises physically telecoded menu availability (feature enables for `Cmd 0x71` & `Cmd 0x72`). Does NOT convey active user settings.
 
-#### Byte-by-Byte Layout (Bench Reference: `01 01 91 40 30 10`):
+#### Byte-by-Byte Layout (RT4 SW 8.31 Verified; Bench Reference: `01 01 91 40 30 10`):
 
 ```
-
-Byte 0: Profile ID (0x01 on standard bench)
-Byte 1: Reserved / status (0x01)
+Byte 0:
+* Bits 1..0 (0x03): Profile ID (0x01 on standard bench)
+* Bit 3 (0x08): config_change_inhibit (1 = BSI inhibits configuration writes)
+Byte 1 (0x01):
+* Bit 0 (0x01): boot_permanent_lock (Boot permanent locking menu present)
 Byte 2 (0x91):
-
-* Bit 7 (0x80): hinge_panel (Remote trunk / boot mode present)
+* Bit 7 (0x80): selective_door_unlock (Selective door unlocking menu present)
+* Bit 6 (0x40): auto_door_lock (Remote auto door lock menu present)
 * Bit 4 (0x10): follow_me_home (Follow-Me-Home delay menu present)
-* Bit 0 (0x01): auto_lighting (Automatic / adaptive headlights present)
+* Bit 0 (0x01): auto_headlights (Automatic headlights menu present)
 Byte 3 (0x40):
+* Bit 7 (0x80): directional_headlights (Directional / adaptive headlights menu present)
 * Bit 6 (0x40): drl_present (Daytime Running Lights menu present)
+* Bit 5 (0x20): rear_wiper_reverse (Rear wiper in reverse menu present)
 Byte 4 (0x30):
-* Bit 5 (0x20): aas_disable (Parking radar AAS toggle menu present)
+* Bit 7 (0x80): aas_visual (Parking assistance visual menu present)
+* Bit 6 (0x40): aas_audible (Parking assistance audible menu present)
+* Bit 5 (0x20): aas_combined (Parking assistance combined toggle menu present)
 * Bit 4 (0x10): emf_present (EMF display present)
+* Bit 2 (0x04): ambiance_lighting (Ambiance / mood lighting menu present)
 Byte 5 (0x10):
 * Bits 6..4 (0x70): tpms_present (Tire pressure monitoring system present)
-
 ```
 
 ---
@@ -347,33 +356,34 @@ Byte 5 (0x10):
 - **DLC:** `8` bytes
 - **Period:** 500 ms per slot (BSI cycles Profile 1, Profile 2, Profile 3 $\implies$ 1,500 ms full cycle)
 - **Direction:** BSI $\longrightarrow$ Displays / CAN Box
-- **Purpose:** Carries active driver personalization settings. Profile 1 (`data[0] == 0x01`) is decoded into `vehicle_config_t`.
+- **Purpose:** Carries active driver personalization settings. Profile 1 (`(data[0] & 0x07) == 0x01`, i.e., `B0[2]==0` valid and `B0[1:0]==1`) is decoded into `vehicle_config_t`.
 
-#### Byte-by-Byte Layout (Profile 1: `01 03 B1 40 00 D0 00 10` / `01 03 B4 40 00 D0 00 10`):
+#### Byte-by-Byte Layout (RT4 SW 8.31 + 407 Bench Verified; Profile 1: `01 03 B1 40 00 D0 00 10`):
 
 ```
-
-Byte 0: Profile ID (0x01 = Profile 1, 0x02 = Profile 2, 0x03 = Profile 3)
-Byte 1: Sub-status (0x03)
-Byte 2 (0xB1 / 0xB4 when ON; 0x91 / 0x94 when Follow-Me-Home OFF):
-
+Byte 0:
+* Bit 2 (0x04): Invalid / cold-boot sentinel flag (0 = valid, 1 = invalid)
+* Bits 1..0 (0x03): Profile ID (0x01 = Profile 1, 0x02 = Profile 2, 0x03 = Profile 3)
+Byte 1 (0x03):
+* Bit 7 (0x80): Selective Door Unlocking (1 = Driver Only, 0 = All Doors)
+* Bit 5 (0x20): Boot Permanent Locking (1 = Locked, 0 = Normal)
+* Bit 4 (0x10): Remote Auto Door Lock (1 = ON, 0 = OFF)
+Byte 2 (0xB1 / 0xB4 when ON; 0x90 when Follow-Me-Home OFF):
 * Bit 7 (0x80): Adaptive / Directional Headlights (1 = ON, 0 = OFF)
 * Bit 5 (0x20): Follow-Me-Home Headlamps Master Enable (1 = ON, 0 = OFF)
-* Bit 4 (0x10): Automatic Headlights / Auto-Lighting (1 = ON, 0 = OFF) -> Maps to Cmd 0x76 B0.4 (0x10)
-* Bits 3..2 (0x0C): Follow-Me-Home Duration Nibble High (used by EMF-C MDF, e.g., 0xB4 when ON / 0x94 when OFF)
-* Bits 1..0 (0x03): Follow-Me-Home Delay (00=0s, 01=15s, 10=30s, 11=60s)
-Byte 3 (0x40 when ON; 0x00 when OFF):
+* Bit 4 (0x10): Automatic Headlights / Auto-Lighting (1 = ON, 0 = OFF) -> Maps to Cmd 0x76 B0.4 & Cmd 0x79 B3.4
+* Bits 3..0 (0x0F): Follow-Me-Home Delay Code (0x0=0s/OFF, 0x1=15s, 0x2=30s, 0x3=45s, 0x4=60s; combined with B2[5]: 0x00=OFF, 0x21=15s, 0x22=30s, 0x24=60s)
+Byte 3 (0x40 when DRL ON, Ambiance OFF):
+* Bit 7 (0x80): Ambiance / Mood Lighting (1-bit toggle: 1 = ON, 0 = OFF)
 * Bit 6 (0x40): Daytime Running Lights DRL (1 = ON, 0 = OFF)
 Byte 4 (0x00):
-* Bit 3 (0x08): Auto Door Lock while Driving (1 = ON)
-* Bit 2 (0x04): Selective Door Unlocking (1 = Driver Only)
+* Unused by RT4
 Byte 5 (0xD0):
-* Bit 7 (0x80): Remote Boot Mode / Hinge Panel (1 = Boot Only)
-* Bit 6 (0x40): Parking Radar AAS (1 = ON, 0 = Muted)
-* Bit 4 (0x10): Rear Wiper in Reverse Gear (1 = ON)
+* Bit 7 (0x80): Parking Assistance Visual (AAS Visual: 1 = ON, 0 = OFF)
+* Bit 6 (0x40): Parking Assistance Audible (AAS Audible: 1 = ON, 0 = OFF)
+* Bit 4 (0x10): Rear Wiper in Reverse Gear (1 = ON, 0 = OFF)
 Byte 6: Reserved (0x00)
 Byte 7: Profile options mask (0x10)
-
 ```
 
 ---
@@ -381,8 +391,9 @@ Byte 7: Profile options mask (0x10)
 ### 5.3 Downlink Personalization Modification Request (`0x15B` — `MSG_BSI_PERSO_REQ`)
 - **CAN ID:** `0x15B`
 - **DLC:** `8` bytes
-- **Transmission Mode:** **Event-Driven One-Shot** (transmitted once upon user confirmation in MDF menu or Android Head Unit `Cmd 0x7B`/`0x7D` downlink)
+- **Transmission Mode:** **Periodic 500 ms + Event-Driven** (transmitted immediately upon Android Head Unit `Cmd 0x7B`/`0x7D` downlink and sustained every 500 ms alongside `0x167` @ 100 ms for up to 5.0 s until BSI `0x260` confirms)
 - **Direction:** Displays (EMF-C / RT4) or CAN Box $\longrightarrow$ BSI
+- **Cold-Boot Payload:** `07 00 00 00 00 00 00 00` before first valid `0x260` Profile 1 (`(data[0] & 0x07) == 0x01`)
 - **Byte 0:** `0x01` (Profile 1 with Bit 2 = 0 cleared, requesting BSI to commit the pending profile settings to NVRAM/EEPROM)
 - **Bytes 1..7:** Mirrors `0x260` layout with modified setting bits injected into the active profile.
 

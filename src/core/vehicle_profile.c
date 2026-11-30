@@ -41,6 +41,11 @@ bool vehicle_profile_set_active(vehicle_profile_id_t profile_id) {
     if (s_available_profiles[profile_id] == NULL) {
         return false;
     }
+    if (s_active_profile == s_available_profiles[profile_id]) {
+        /* Already active: preserve live cached state (BSI Profile 1, 0x0F6, RD4, TPMS) */
+        can_router_rebuild_filter();
+        return true;
+    }
     s_active_profile = s_available_profiles[profile_id];
     if (s_active_profile->init) {
         s_active_profile->init();
