@@ -187,6 +187,35 @@ $$\text{Hiworld\_Freq} = f_{\text{MHz}} \times 10 = (R \times 0.5) + 500 = \frac
 
 ---
 
+### 3.3b Active Track CD-Text (`Cmd 0x98` — `CarCdText`)
+* **Command ID:** `0x98` (`-0x68` in signed byte)
+* **CAN Source:** `0x0A4` ISO-TP with header `payload[0] == 0x20` (Flow Control `0x09F`):
+  * **Clear-on-Seek Single Frame (`LEN=5`):** `20 00 00 00 00` — sent automatically while seeking between tracks.
+  * **Active Track Multi-Frame (`LEN=44`):** `20 00 58 <track_num>` + `20 B` null-padded Artist + `20 B` null-padded Title.
+* **UART Payload (`LEN = 4..44`, within Hiworld `LEN <= 100` limit):**
+  * `Data[0]`: `track_num` (`1..99`, `0` = unknown/clear)
+  * `Data[1]`: `flags` (`bit 0 = 1` clear/seeking, `0` = valid text)
+  * `Data[2]`: `artist_len` (`0..20`)
+  * `Data[3..3+artist_len-1]`: trimmed ASCII/Latin-1 Artist bytes
+  * `Data[3+artist_len]`: `title_len` (`0..20`)
+  * `Data[4+artist_len..]`: trimmed ASCII/Latin-1 Title bytes
+* **Resync:** Re-emitted alongside `Cmd 0x97` on `Cmd 0x0F`, `Cmd 0xAD [0x03, 0x02]` (CD active), source switch to CD, and 60 s periodic resync when cached.
+
+### 3.3c 4-Track CD `LIST` Window (`Cmd 0x99` — `CarCdListRow`)
+* **Command ID:** `0x99` (`-0x67` in signed byte)
+* **CAN Source:** `0x125` ISO-TP with header `payload[0] == 0x70` (Flow Control `0x11F`, 166 bytes = 6-byte header `[0x70, total_tracks, start_track, flags, 0xFF, 0x00]` + `4 × 40 B` records of `20 B` Artist + `20 B` Title).
+* **UART Payload (1 row per frame, 4 frames per `LIST` update, `LEN = 6..46`):**
+  * `Data[0]`: `total_tracks` (`1..99`)
+  * `Data[1]`: `start_track` (1-based track index of row 0)
+  * `Data[2]`: `row_index` (`0..3`)
+  * `Data[3]`: `flags` (`bit 0`: highlighted/active row, `bit 1`: last row in 4-row batch)
+  * `Data[4]`: `artist_len` (`0..20`)
+  * `Data[5..5+artist_len-1]`: Row Artist
+  * `Data[5+artist_len]`: `title_len` (`0..20`)
+  * `Data[6+artist_len..]`: Row Title
+
+---
+
 ### 3.4 Radio Station Preset Memory List (`Cmd 0x85` — `CarRadioPreFrequency`)
 * **Command ID:** `0x85` (`-0x7bt` in signed byte)  
 * **Modes Supported:**

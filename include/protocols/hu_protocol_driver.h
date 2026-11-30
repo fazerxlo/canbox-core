@@ -44,6 +44,8 @@ typedef struct {
     void           (*send_radio_text)(const char *text, uint8_t len);
     void           (*send_radio_presets)(const vehicle_radio_t *radio);
     void           (*send_media_state)(const vehicle_cdc_t *cdc);
+    void           (*send_cd_text)(const vehicle_cd_text_t *cd_text);
+    void           (*send_cd_list)(const vehicle_cd_list_t *cd_list);
     void           (*send_feature_enables)(const uint8_t *feat1, const uint8_t *feat2);
     void           (*send_central_state1)(const vehicle_config_t *config);
     void           (*send_central_state2)(const vehicle_config_t *config, const vehicle_state_t *state);

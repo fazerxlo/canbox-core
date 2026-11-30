@@ -321,12 +321,19 @@ void psa_decode_rds_name_0x396(const uint8_t *data, uint8_t dlc, char out_name[9
 
 /* Static ISO-TP Multi-frame Reassembler */
 typedef struct {
-    uint8_t  buffer[72]; /* >= 68 bytes for 0x0A4 FF (0x44: 4-byte header + 64-byte text) */
+    uint8_t  buffer[192]; /* >= 166 bytes for 0x125 CD-Text (0x70) and 68 bytes for 0x0A4 */
     uint16_t total_length;
     uint16_t received_length;
     uint8_t  next_sn;
     bool     active;
 } psa_isotp_rx_ctx_t;
+
+typedef enum {
+    PSA_RD4_ISOTP_NONE = 0,
+    PSA_RD4_ISOTP_RADIO_UPDATED,
+    PSA_RD4_ISOTP_CD_TEXT_UPDATED,
+    PSA_RD4_ISOTP_CD_LIST_UPDATED,
+} psa_rd4_isotp_result_t;
 
 static inline bool psa_rd4_is_connected(const vehicle_radio_t *radio) {
     return radio != NULL && radio->present;
@@ -348,6 +355,8 @@ void psa_rd4_process_can_0x265(vehicle_radio_t *radio, const uint8_t *data, uint
 void psa_rd4_process_can_0x2a5(vehicle_radio_t *radio, const uint8_t *data, uint8_t dlc);
 bool psa_rd4_process_can_0x125(vehicle_radio_t *radio, psa_isotp_rx_ctx_t *isotp, const uint8_t *data, uint8_t dlc);
 bool psa_rd4_process_can_0x0a4(vehicle_radio_t *radio, psa_isotp_rx_ctx_t *isotp, const uint8_t *data, uint8_t dlc);
+psa_rd4_isotp_result_t psa_rd4_process_can_0x125_media(vehicle_media_t *media, psa_isotp_rx_ctx_t *isotp, const uint8_t *data, uint8_t dlc);
+psa_rd4_isotp_result_t psa_rd4_process_can_0x0a4_media(vehicle_media_t *media, psa_isotp_rx_ctx_t *isotp, const uint8_t *data, uint8_t dlc);
 bool psa_rd4_process_can_0x325(vehicle_cdc_t *cdc, const uint8_t *data, uint8_t dlc);
 bool psa_rd4_process_can_0x365(vehicle_cdc_t *cdc, const uint8_t *data, uint8_t dlc);
 bool psa_rd4_process_can_0x3a5(vehicle_cdc_t *cdc, const uint8_t *data, uint8_t dlc);

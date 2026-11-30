@@ -434,13 +434,110 @@ void psa_rd4_process_can_0x2a5(vehicle_radio_t *radio, const uint8_t *data, uint
     }
 }
 
-bool psa_rd4_process_can_0x125(vehicle_radio_t *radio, psa_isotp_rx_ctx_t *isotp, const uint8_t *data, uint8_t dlc) {
-    if (!radio || !isotp || !data || dlc < 2) return false;
+static void psa_rd4_extract_cd_text_field(const uint8_t *src, uint8_t max_len, char *dst, uint8_t *out_len) {
+    if (max_len > PSA_RD4_CD_TEXT_MAX_LEN) max_len = PSA_RD4_CD_TEXT_MAX_LEN;
+    uint8_t end = 0;
+    for (uint8_t i = 0; i < max_len; i++) {
+        uint8_t ch = src[i];
+        if (ch == 0x00 || ch == 0x0D || ch == 0x0A) {
+            break;
+        }
+        if ((ch >= 0x20 && ch <= 0x7E) || ch >= 0xA0) {
+            dst[i] = (char)ch;
+            if (ch != ' ') {
+                end = (uint8_t)(i + 1);
+            }
+        } else {
+            dst[i] = ' ';
+        }
+    }
+    dst[end] = '\0';
+    *out_len = end;
+}
+
+static psa_rd4_isotp_result_t psa_rd4_parse_0x125_payload(vehicle_radio_t *radio,
+                                                          vehicle_cdc_t *cdc,
+                                                          vehicle_cd_text_t *cd_text,
+                                                          vehicle_cd_list_t *cd_list,
+                                                          const uint8_t *buf,
+                                                          uint16_t len) {
+    if (!buf || len < 6) return PSA_RD4_ISOTP_NONE;
+
+    /* CD-Text 4-track LIST window: header[0] == 0x70
+     * Layout: [0x70, total_tracks, start_track, flags, 0xFF, 0x00] + N * (20B Artist + 20B Title)
+     */
+    if (buf[0] == 0x70) {
+        if (!cd_list || len < (6 + 40)) {
+            return PSA_RD4_ISOTP_NONE;
+        }
+        uint8_t nrec = (uint8_t)((len - 6) / 40);
+        if (nrec > PSA_RD4_CD_LIST_ROWS) nrec = PSA_RD4_CD_LIST_ROWS;
+
+        cd_list->total_tracks = buf[1];
+        cd_list->start_track  = buf[2];
+        cd_list->row_count    = nrec;
+        cd_list->active_track = (cdc && cdc->track_num <= 0xFF) ? (uint8_t)cdc->track_num : 0;
+        cd_list->valid        = true;
+
+        for (uint8_t r = 0; r < PSA_RD4_CD_LIST_ROWS; r++) {
+            if (r < nrec) {
+                const uint8_t *rec = &buf[6 + ((uint16_t)r * 40)];
+                psa_rd4_extract_cd_text_field(rec, 20, cd_list->rows[r].artist, &cd_list->rows[r].artist_len);
+                psa_rd4_extract_cd_text_field(&rec[20], 20, cd_list->rows[r].title, &cd_list->rows[r].title_len);
+            } else {
+                cd_list->rows[r].artist[0]  = '\0';
+                cd_list->rows[r].artist_len = 0;
+                cd_list->rows[r].title[0]   = '\0';
+                cd_list->rows[r].title_len  = 0;
+            }
+        }
+
+        /* Backfill active track CD-Text if not yet populated (e.g. cold boot mid-track + LIST) */
+        if (cd_text && !cd_text->valid && cd_list->active_track >= cd_list->start_track) {
+            uint8_t idx = (uint8_t)(cd_list->active_track - cd_list->start_track);
+            if (idx < nrec) {
+                cd_text->track_num  = cd_list->active_track;
+                cd_text->seeking    = false;
+                cd_text->valid      = true;
+                cd_text->artist_len = cd_list->rows[idx].artist_len;
+                memcpy(cd_text->artist, cd_list->rows[idx].artist, sizeof(cd_text->artist));
+                cd_text->title_len  = cd_list->rows[idx].title_len;
+                memcpy(cd_text->title, cd_list->rows[idx].title, sizeof(cd_text->title));
+            }
+        }
+        return PSA_RD4_ISOTP_CD_LIST_UPDATED;
+    }
+
+    /* FM Station List (header[0] == 0x40 or legacy): 4-byte header + N * 9B entries */
+    if (!radio || len < 13) return PSA_RD4_ISOTP_NONE;
+
+    /* Do NOT overwrite radio->band from buf[0] (0x40 is list header, not FM-AST!) */
+    uint8_t num_stations = (uint8_t)((len - 4) / 9);
+    if (num_stations > 6) num_stations = 6;
+
+    for (uint8_t i = 0; i < 6; i++) {
+        if (i < num_stations) {
+            const uint8_t *src_entry = &buf[4 + (i * 9)];
+            for (uint8_t j = 0; j < 8; j++) {
+                uint8_t ch = src_entry[j];
+                radio->preset_names[i][j] = (ch >= 0x20 && ch <= 0x7E) ? (char)ch : ' ';
+            }
+            radio->preset_names[i][8] = '\0';
+        } else {
+            memset(radio->preset_names[i], ' ', 8);
+            radio->preset_names[i][8] = '\0';
+        }
+    }
+    return PSA_RD4_ISOTP_RADIO_UPDATED;
+}
+
+psa_rd4_isotp_result_t psa_rd4_process_can_0x125_media(vehicle_media_t *media, psa_isotp_rx_ctx_t *isotp, const uint8_t *data, uint8_t dlc) {
+    if (!media || !isotp || !data || dlc < 2) return PSA_RD4_ISOTP_NONE;
 
     /* Check for list dismiss / close frame: 01 00 */
     if (dlc == 2 && data[0] == 0x01 && data[1] == 0x00) {
         isotp->active = false;
-        return false;
+        return PSA_RD4_ISOTP_NONE;
     }
 
     uint8_t pci = data[0] & 0xF0;
@@ -448,28 +545,11 @@ bool psa_rd4_process_can_0x125(vehicle_radio_t *radio, psa_isotp_rx_ctx_t *isotp
     /* Single Frame (0x0N) */
     if (pci == 0x00) {
         uint8_t len = data[0] & 0x0F;
-        if (len >= 13 && len <= (dlc - 1)) {
-            uint8_t num_stations = (uint8_t)((len - 4) / 9);
-            if (num_stations > 6) num_stations = 6;
-
-            for (uint8_t i = 0; i < 6; i++) {
-                if (i < num_stations) {
-                    const uint8_t *src_entry = &data[1 + 4 + (i * 9)];
-                    for (uint8_t j = 0; j < 8; j++) {
-                        uint8_t ch = src_entry[j];
-                        radio->preset_names[i][j] = (ch >= 0x20 && ch <= 0x7E) ? (char)ch : ' ';
-                    }
-                    radio->preset_names[i][8] = '\0';
-                } else {
-                    memset(radio->preset_names[i], ' ', 8);
-                    radio->preset_names[i][8] = '\0';
-                }
-            }
-            isotp->active = false;
-            return true;
-        }
         isotp->active = false;
-        return false;
+        if (len >= 6 && len <= (dlc - 1)) {
+            return psa_rd4_parse_0x125_payload(&media->radio, &media->cdc, &media->cd_text, &media->cd_list, &data[1], len);
+        }
+        return PSA_RD4_ISOTP_NONE;
     }
 
     /* First Frame (0x1N) */
@@ -488,7 +568,7 @@ bool psa_rd4_process_can_0x125(vehicle_radio_t *radio, psa_isotp_rx_ctx_t *isotp
 
         /* Emulate MDF ISO-TP Flow Control (0x11F) when physical MDF is absent */
         psa_rd4_send_isotp_fc(PSA_CAN_ID_EMF_FC_11F);
-        return false;
+        return PSA_RD4_ISOTP_NONE;
     }
 
     /* Consecutive Frame (0x2N) */
@@ -508,74 +588,113 @@ bool psa_rd4_process_can_0x125(vehicle_radio_t *radio, psa_isotp_rx_ctx_t *isotp
             /* Completed reassembly */
             if (isotp->received_length >= isotp->total_length) {
                 isotp->active = false;
-                uint16_t len = isotp->total_length;
-                if (len >= 13) {
-                    /* Do NOT overwrite radio->band from isotp->buffer[0] (0x40 is list header, not FM-AST!) */
-                    uint8_t num_stations = (uint8_t)((len - 4) / 9);
-                    if (num_stations > 6) num_stations = 6;
-
-                    for (uint8_t i = 0; i < 6; i++) {
-                        if (i < num_stations) {
-                            const uint8_t *src_entry = &isotp->buffer[4 + (i * 9)];
-                            for (uint8_t j = 0; j < 8; j++) {
-                                uint8_t ch = src_entry[j];
-                                radio->preset_names[i][j] = (ch >= 0x20 && ch <= 0x7E) ? (char)ch : ' ';
-                            }
-                            radio->preset_names[i][8] = '\0';
-                        } else {
-                            memset(radio->preset_names[i], ' ', 8);
-                            radio->preset_names[i][8] = '\0';
-                        }
-                    }
-                    return true;
-                }
+                return psa_rd4_parse_0x125_payload(&media->radio, &media->cdc, &media->cd_text, &media->cd_list,
+                                                   isotp->buffer, isotp->total_length);
             }
         } else {
             /* Sequence error */
             isotp->active = false;
         }
     }
+    return PSA_RD4_ISOTP_NONE;
+}
+
+bool psa_rd4_process_can_0x125(vehicle_radio_t *radio, psa_isotp_rx_ctx_t *isotp, const uint8_t *data, uint8_t dlc) {
+    if (!radio || !isotp || !data || dlc < 2) return false;
+    vehicle_media_t tmp;
+    memset(&tmp, 0, sizeof(tmp));
+    tmp.radio = *radio;
+    psa_rd4_isotp_result_t res = psa_rd4_process_can_0x125_media(&tmp, isotp, data, dlc);
+    if (res == PSA_RD4_ISOTP_RADIO_UPDATED) {
+        *radio = tmp.radio;
+        return true;
+    }
     return false;
 }
 
-bool psa_rd4_process_can_0x0a4(vehicle_radio_t *radio, psa_isotp_rx_ctx_t *isotp, const uint8_t *data, uint8_t dlc) {
-    if (!radio || !isotp || !data || dlc < 2) return false;
+static psa_rd4_isotp_result_t psa_rd4_parse_0x0a4_payload(vehicle_radio_t *radio,
+                                                          vehicle_cd_text_t *cd_text,
+                                                          const uint8_t *payload,
+                                                          uint16_t len,
+                                                          bool is_single_frame) {
+    if (!payload || len == 0) return PSA_RD4_ISOTP_NONE;
+
+    /* CD-Text Active Track (header[0] == 0x20):
+     *   - Single Frame (e.g. 20 00 00 00 00): clear while seeking
+     *   - Multi-Frame (44 B): [20 00 58 <track_num>] + 20B Artist + 20B Title
+     */
+    if (payload[0] == 0x20) {
+        if (!cd_text) return PSA_RD4_ISOTP_NONE;
+
+        if (is_single_frame || len < 6) {
+            cd_text->track_num  = (len >= 4) ? payload[3] : 0;
+            cd_text->seeking    = true;
+            cd_text->valid      = true;
+            cd_text->artist[0]  = '\0';
+            cd_text->artist_len = 0;
+            cd_text->title[0]   = '\0';
+            cd_text->title_len  = 0;
+            return PSA_RD4_ISOTP_CD_TEXT_UPDATED;
+        }
+
+        cd_text->track_num = payload[3];
+        cd_text->seeking   = false;
+        cd_text->valid     = true;
+
+        uint8_t artist_avail = (uint8_t)((len > 4) ? ((len - 4 > 20) ? 20 : (len - 4)) : 0);
+        psa_rd4_extract_cd_text_field(&payload[4], artist_avail, cd_text->artist, &cd_text->artist_len);
+
+        if (len > 24) {
+            uint8_t title_avail = (uint8_t)((len - 24 > 20) ? 20 : (len - 24));
+            psa_rd4_extract_cd_text_field(&payload[24], title_avail, cd_text->title, &cd_text->title_len);
+        } else {
+            cd_text->title[0]  = '\0';
+            cd_text->title_len = 0;
+        }
+        return PSA_RD4_ISOTP_CD_TEXT_UPDATED;
+    }
+
+    if (!radio) return PSA_RD4_ISOTP_NONE;
+
+    /* Strip 4-byte PSA 0x0A4 RDS RadioText header (e.g. 10 xx xx xx) if present */
+    if (len > 4 && payload[0] == 0x10) {
+        payload += 4;
+        len -= 4;
+    }
+    if (len > PSA_RD4_MAX_RADIO_TEXT_LEN) len = PSA_RD4_MAX_RADIO_TEXT_LEN;
+
+    uint8_t text_end = 0;
+    for (uint16_t i = 0; i < len; i++) {
+        uint8_t ch = payload[i];
+        if (ch == 0x0D || ch == 0x0A) {
+            break;
+        }
+        if (ch >= 0x20 && ch <= 0x7E) {
+            radio->radio_text[i] = (char)ch;
+            text_end = (uint8_t)(i + 1);
+        } else {
+            radio->radio_text[i] = ' ';
+        }
+    }
+    radio->radio_text[text_end] = '\0';
+    radio->radio_text_len = text_end;
+    radio->indicators |= 0x04; /* RDTEXT */
+    return PSA_RD4_ISOTP_RADIO_UPDATED;
+}
+
+psa_rd4_isotp_result_t psa_rd4_process_can_0x0a4_media(vehicle_media_t *media, psa_isotp_rx_ctx_t *isotp, const uint8_t *data, uint8_t dlc) {
+    if (!media || !isotp || !data || dlc < 2) return PSA_RD4_ISOTP_NONE;
 
     uint8_t pci = data[0] & 0xF0;
 
     /* Single Frame (0x0N) */
     if (pci == 0x00) {
         uint8_t len = data[0] & 0x0F;
-        if (len > 0 && len <= (dlc - 1)) {
-            const uint8_t *payload = &data[1];
-            /* Strip 4-byte PSA 0x0A4 header (e.g. 10 xx xx xx) if present */
-            if (len > 4 && payload[0] == 0x10) {
-                payload += 4;
-                len -= 4;
-            }
-            if (len > PSA_RD4_MAX_RADIO_TEXT_LEN) len = PSA_RD4_MAX_RADIO_TEXT_LEN;
-
-            uint8_t text_end = 0;
-            for (uint8_t i = 0; i < len; i++) {
-                uint8_t ch = payload[i];
-                if (ch == 0x0D || ch == 0x0A) {
-                    break;
-                }
-                if (ch >= 0x20 && ch <= 0x7E) {
-                    radio->radio_text[i] = (char)ch;
-                    text_end = (uint8_t)(i + 1);
-                } else {
-                    radio->radio_text[i] = ' ';
-                }
-            }
-            radio->radio_text[text_end] = '\0';
-            radio->radio_text_len = text_end;
-            radio->indicators |= 0x04; /* RDTEXT */
-            isotp->active = false;
-            return true;
-        }
         isotp->active = false;
-        return false;
+        if (len > 0 && len <= (dlc - 1)) {
+            return psa_rd4_parse_0x0a4_payload(&media->radio, &media->cd_text, &data[1], len, true);
+        }
+        return PSA_RD4_ISOTP_NONE;
     }
 
     /* First Frame (0x1N) */
@@ -594,7 +713,7 @@ bool psa_rd4_process_can_0x0a4(vehicle_radio_t *radio, psa_isotp_rx_ctx_t *isotp
 
         /* Emulate MDF ISO-TP Flow Control (0x09F) when physical MDF is absent */
         psa_rd4_send_isotp_fc(PSA_CAN_ID_EMF_FC_09F);
-        return false;
+        return PSA_RD4_ISOTP_NONE;
     }
 
     /* Consecutive Frame (0x2N) */
@@ -613,39 +732,27 @@ bool psa_rd4_process_can_0x0a4(vehicle_radio_t *radio, psa_isotp_rx_ctx_t *isotp
 
             /* Completed reassembly */
             if (isotp->received_length >= isotp->total_length) {
-                const uint8_t *payload = isotp->buffer;
-                uint16_t len = isotp->total_length;
-
-                /* Strip 4-byte PSA 0x0A4 header (e.g. 10 xx xx xx) if present */
-                if (len > 4 && payload[0] == 0x10) {
-                    payload += 4;
-                    len -= 4;
-                }
-                if (len > PSA_RD4_MAX_RADIO_TEXT_LEN) len = PSA_RD4_MAX_RADIO_TEXT_LEN;
-
-                uint8_t text_end = 0;
-                for (uint16_t i = 0; i < len; i++) {
-                    uint8_t ch = payload[i];
-                    if (ch == 0x0D || ch == 0x0A) {
-                        break;
-                    }
-                    if (ch >= 0x20 && ch <= 0x7E) {
-                        radio->radio_text[i] = (char)ch;
-                        text_end = (uint8_t)(i + 1);
-                    } else {
-                        radio->radio_text[i] = ' ';
-                    }
-                }
-                radio->radio_text[text_end] = '\0';
-                radio->radio_text_len = text_end;
-                radio->indicators |= 0x04; /* RDTEXT */
                 isotp->active = false;
-                return true;
+                return psa_rd4_parse_0x0a4_payload(&media->radio, &media->cd_text,
+                                                   isotp->buffer, isotp->total_length, false);
             }
         } else {
             /* Sequence error */
             isotp->active = false;
         }
+    }
+    return PSA_RD4_ISOTP_NONE;
+}
+
+bool psa_rd4_process_can_0x0a4(vehicle_radio_t *radio, psa_isotp_rx_ctx_t *isotp, const uint8_t *data, uint8_t dlc) {
+    if (!radio || !isotp || !data || dlc < 2) return false;
+    vehicle_media_t tmp;
+    memset(&tmp, 0, sizeof(tmp));
+    tmp.radio = *radio;
+    psa_rd4_isotp_result_t res = psa_rd4_process_can_0x0a4_media(&tmp, isotp, data, dlc);
+    if (res == PSA_RD4_ISOTP_RADIO_UPDATED) {
+        *radio = tmp.radio;
+        return true;
     }
     return false;
 }
@@ -787,12 +894,20 @@ void psa_rd4_decode_frame(const can_frame_t *frame, vehicle_state_t *state) {
                 state->dirty.audio = true;
             }
             break;
-        case PSA_CAN_ID_STATION_LIST_125:
-            if (psa_rd4_process_can_0x125(&state->media.radio, &s_rd4_list_isotp_ctx, frame->data, frame->dlc)) {
+        case PSA_CAN_ID_STATION_LIST_125: {
+            bool prev_cd_text_valid = state->media.cd_text.valid;
+            psa_rd4_isotp_result_t res = psa_rd4_process_can_0x125_media(&state->media, &s_rd4_list_isotp_ctx, frame->data, frame->dlc);
+            if (res == PSA_RD4_ISOTP_RADIO_UPDATED) {
                 state->dirty.radio_preset = true;
                 state->dirty.radio = true;
+            } else if (res == PSA_RD4_ISOTP_CD_LIST_UPDATED) {
+                state->dirty.cd_list = true;
+                if (!prev_cd_text_valid && state->media.cd_text.valid) {
+                    state->dirty.cd_text = true;
+                }
             }
             break;
+        }
         case PSA_CAN_ID_ETAT_TUNER: {
             uint16_t prev_freqs[6];
             memcpy(prev_freqs, state->media.radio.preset_freqs, sizeof(prev_freqs));
@@ -817,11 +932,15 @@ void psa_rd4_decode_frame(const can_frame_t *frame, vehicle_state_t *state) {
             psa_rd4_process_can_0x2a5(&state->media.radio, frame->data, frame->dlc);
             state->dirty.radio = true;
             break;
-        case PSA_CAN_ID_TEXTE_RADIO:
-            if (psa_rd4_process_can_0x0a4(&state->media.radio, &s_rd4_isotp_ctx, frame->data, frame->dlc)) {
+        case PSA_CAN_ID_TEXTE_RADIO: {
+            psa_rd4_isotp_result_t res = psa_rd4_process_can_0x0a4_media(&state->media, &s_rd4_isotp_ctx, frame->data, frame->dlc);
+            if (res == PSA_RD4_ISOTP_RADIO_UPDATED) {
                 state->dirty.radio_text = true;
+            } else if (res == PSA_RD4_ISOTP_CD_TEXT_UPDATED) {
+                state->dirty.cd_text = true;
             }
             break;
+        }
         case PSA_CAN_ID_CD_TRAY_325:
             /* Ignore 325#000000 reset frames emitted while RD4 is powered off/rebooting,
              * and ignore internal CD frames while external CD Changer (0x31) is active */

@@ -23,6 +23,8 @@ size_t build_hiworld_audio_settings(const vehicle_audio_settings_t *audio, uint8
 size_t build_hiworld_radio_state(const vehicle_radio_t *radio, uint8_t *out_buf, size_t max_out);
 size_t build_hiworld_radio_text(const char *text, uint8_t text_len, uint8_t *out_buf, size_t max_out);
 size_t build_hiworld_media_state(const vehicle_cdc_t *cdc, uint8_t *out_buf, size_t max_out);
+size_t build_hiworld_cd_text(const vehicle_cd_text_t *cd_text, uint8_t *out_buf, size_t max_out);
+size_t build_hiworld_cd_list_row(const vehicle_cd_list_t *cd_list, uint8_t row_index, uint8_t *out_buf, size_t max_out);
 size_t build_hiworld_radio_preset_freqs(const vehicle_radio_t *radio, uint8_t *out_buf, size_t max_out);
 size_t build_hiworld_radio_preset_names(const vehicle_radio_t *radio, uint8_t *out_buf, size_t max_out);
 size_t build_hiworld_tpms_numeric(const vehicle_tpms_t *tpms, uint8_t *out, size_t max_len);

@@ -93,6 +93,8 @@ void test_peugeot_407_rd4_cd_ground_truth_dump(void);
 void test_peugeot_407_rd4_source_and_wavebands(void);
 void test_peugeot_407_rd4_frequency_and_ta_stability(void);
 void test_peugeot_407_rd4_preset_memory_list(void);
+void test_peugeot_407_rd4_cd_text_0x0a4_and_cmd_0x98(void);
+void test_peugeot_407_rd4_cd_list_0x125_and_cmd_0x99(void);
 
 // Peugeot 407 SPEC_02 test declarations
 void test_psa_extended_tpms_numeric(void);
@@ -285,6 +287,8 @@ int main(void) {
     RUN_TEST(test_peugeot_407_rd4_source_and_wavebands);
     RUN_TEST(test_peugeot_407_rd4_frequency_and_ta_stability);
     RUN_TEST(test_peugeot_407_rd4_preset_memory_list);
+    RUN_TEST(test_peugeot_407_rd4_cd_text_0x0a4_and_cmd_0x98);
+    RUN_TEST(test_peugeot_407_rd4_cd_list_0x125_and_cmd_0x99);
 
     // Peugeot 407 SPEC_02 Extended Unit Tests & Verification Vectors
     RUN_TEST(test_psa_extended_tpms_numeric);

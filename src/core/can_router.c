@@ -488,6 +488,13 @@ void can_router_process_can(const can_frame_t *frame) {
                         hu_protocol_send_radio_text(s_current_state.media.radio.radio_text, s_current_state.media.radio.radio_text_len);
                         s_current_state.dirty.radio_text = false;
                     }
+                } else if (!old_is_cd && new_is_cd) {
+                    hu_protocol_send_media_state(&s_current_state.media.cdc);
+                    s_last_sent_state.media.cdc = s_current_state.media.cdc;
+                    if (s_current_state.media.cd_text.valid) {
+                        hu_protocol_send_cd_text(&s_current_state.media.cd_text);
+                        s_last_sent_state.media.cd_text = s_current_state.media.cd_text;
+                    }
                 }
 
                 s_last_sent_state.media.radio = s_current_state.media.radio;
@@ -535,6 +542,30 @@ void can_router_process_can(const can_frame_t *frame) {
             }
         }
     }
+
+    // Immediately push active track CD-Text (Cmd 0x98) on change (only when in CD mode)
+    if (s_current_state.dirty.cd_text) {
+        s_current_state.dirty.cd_text = false;
+        uint8_t src = s_current_state.media.radio.source_mode;
+        bool is_cd_source = (src == 0x20 || src == 0x30 || !s_current_state.media.radio.present);
+        if (is_cd_source && s_current_state.media.cd_text.valid &&
+            !psa_source_arbiter_is_source_filtered()) {
+            hu_protocol_send_cd_text(&s_current_state.media.cd_text);
+            s_last_sent_state.media.cd_text = s_current_state.media.cd_text;
+        }
+    }
+
+    // Immediately push 4-track CD LIST window (Cmd 0x99) on change (only when in CD mode)
+    if (s_current_state.dirty.cd_list) {
+        s_current_state.dirty.cd_list = false;
+        uint8_t src = s_current_state.media.radio.source_mode;
+        bool is_cd_source = (src == 0x20 || src == 0x30 || !s_current_state.media.radio.present);
+        if (is_cd_source && s_current_state.media.cd_list.valid &&
+            !psa_source_arbiter_is_source_filtered()) {
+            hu_protocol_send_cd_list(&s_current_state.media.cd_list);
+            s_last_sent_state.media.cd_list = s_current_state.media.cd_list;
+        }
+    }
 }
 
 void can_router_push_radio_and_media_state(void) {
@@ -575,6 +606,10 @@ void can_router_push_radio_and_media_state(void) {
                s_current_state.media.radio.source_mode == 0x30) {
         hu_protocol_send_media_state(&s_current_state.media.cdc);
         s_last_sent_state.media.cdc = s_current_state.media.cdc;
+        if (s_current_state.media.cd_text.valid) {
+            hu_protocol_send_cd_text(&s_current_state.media.cd_text);
+            s_last_sent_state.media.cd_text = s_current_state.media.cd_text;
+        }
     }
 }
 
@@ -655,6 +690,9 @@ void can_router_push_media_header(void) {
         if (s_current_state.media.radio.source_mode == 0x20 ||
             s_current_state.media.radio.source_mode == 0x30) {
             hu_protocol_send_media_state(&s_current_state.media.cdc);
+            if (s_current_state.media.cd_text.valid) {
+                hu_protocol_send_cd_text(&s_current_state.media.cd_text);
+            }
         }
     }
 }
@@ -823,6 +861,9 @@ void can_router_periodic_100ms(void) {
             } else if (s_current_state.media.radio.source_mode == 0x20 ||
                        s_current_state.media.radio.source_mode == 0x30) {
                 hu_protocol_send_media_state(&s_current_state.media.cdc);
+                if (s_current_state.media.cd_text.valid) {
+                    hu_protocol_send_cd_text(&s_current_state.media.cd_text);
+                }
             }
         }
     }

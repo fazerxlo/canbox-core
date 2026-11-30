@@ -205,9 +205,40 @@ typedef struct {
     uint8_t  play_status;       /* 0=stop, 1=play, 2=pause */
 } vehicle_cdc_t;
 
+#define PSA_RD4_CD_TEXT_MAX_LEN 20
+#define PSA_RD4_CD_LIST_ROWS    4
+
 typedef struct {
-    vehicle_radio_t radio;
-    vehicle_cdc_t   cdc;
+    uint8_t track_num;                              /* 1..99 (0 = unknown / clearing) */
+    bool    seeking;                                /* true = clear/seeking (flags bit 0) */
+    bool    valid;                                  /* true once CD-Text received */
+    uint8_t artist_len;                             /* 0..20 */
+    char    artist[PSA_RD4_CD_TEXT_MAX_LEN + 1];    /* Trimmed ASCII/Latin-1 + NUL */
+    uint8_t title_len;                              /* 0..20 */
+    char    title[PSA_RD4_CD_TEXT_MAX_LEN + 1];     /* Trimmed ASCII/Latin-1 + NUL */
+} vehicle_cd_text_t;
+
+typedef struct {
+    uint8_t artist_len;                             /* 0..20 */
+    char    artist[PSA_RD4_CD_TEXT_MAX_LEN + 1];    /* Trimmed ASCII/Latin-1 + NUL */
+    uint8_t title_len;                              /* 0..20 */
+    char    title[PSA_RD4_CD_TEXT_MAX_LEN + 1];     /* Trimmed ASCII/Latin-1 + NUL */
+} vehicle_cd_list_row_t;
+
+typedef struct {
+    uint8_t               total_tracks;             /* 1..99 */
+    uint8_t               start_track;              /* 1-based track index of row 0 */
+    uint8_t               row_count;                /* 0..4 */
+    uint8_t               active_track;             /* Active track for highlight bit */
+    bool                  valid;
+    vehicle_cd_list_row_t rows[PSA_RD4_CD_LIST_ROWS];
+} vehicle_cd_list_t;
+
+typedef struct {
+    vehicle_radio_t   radio;
+    vehicle_cdc_t     cdc;
+    vehicle_cd_text_t cd_text;
+    vehicle_cd_list_t cd_list;
 } vehicle_media_t;
 
 typedef vehicle_radio_t psa_rd4_radio_state_t;
@@ -225,6 +256,8 @@ typedef struct {
     bool    radio_preset;
     bool    radio_text;
     bool    cdc;
+    bool    cd_text;
+    bool    cd_list;
     uint8_t trip_page;          /* 0: none, 1: instant (0x13), 2: trip1 (0x14), 3: trip2 (0x15) */
     bool    config;
     bool    telemetry;

@@ -194,6 +194,18 @@ void hu_protocol_send_media_state(const vehicle_cdc_t *cdc) {
     }
 }
 
+void hu_protocol_send_cd_text(const vehicle_cd_text_t *cd_text) {
+    if (s_active_driver && s_active_driver->send_cd_text) {
+        s_active_driver->send_cd_text(cd_text);
+    }
+}
+
+void hu_protocol_send_cd_list(const vehicle_cd_list_t *cd_list) {
+    if (s_active_driver && s_active_driver->send_cd_list) {
+        s_active_driver->send_cd_list(cd_list);
+    }
+}
+
 void hu_protocol_send_feature_enables(const uint8_t *feat1, const uint8_t *feat2) {
     if (s_active_driver && s_active_driver->send_feature_enables) {
         s_active_driver->send_feature_enables(feat1, feat2);

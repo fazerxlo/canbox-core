@@ -442,6 +442,96 @@ size_t build_hiworld_media_state(const vehicle_cdc_t *cdc, uint8_t *out_buf, siz
     return 16;
 }
 
+size_t build_hiworld_cd_text(const vehicle_cd_text_t *cd_text, uint8_t *out_buf, size_t max_out) {
+    if (!cd_text || !out_buf) return 0;
+
+    uint8_t flags      = cd_text->seeking ? 0x01 : 0x00;
+    uint8_t artist_len = cd_text->seeking ? 0 : cd_text->artist_len;
+    uint8_t title_len  = cd_text->seeking ? 0 : cd_text->title_len;
+    if (artist_len > PSA_RD4_CD_TEXT_MAX_LEN) artist_len = PSA_RD4_CD_TEXT_MAX_LEN;
+    if (title_len  > PSA_RD4_CD_TEXT_MAX_LEN) title_len  = PSA_RD4_CD_TEXT_MAX_LEN;
+
+    uint8_t len = (uint8_t)(4 + artist_len + title_len); /* 4..44 */
+    if (max_out < (size_t)(5 + len)) return 0;
+
+    out_buf[0] = HIWORLD_SYNC_1;
+    out_buf[1] = HIWORLD_SYNC_2;
+    out_buf[2] = len;
+    out_buf[3] = HIWORLD_CMD_CD_TEXT; /* 0x98 */
+
+    size_t pos = 4;
+    out_buf[pos++] = cd_text->track_num;
+    out_buf[pos++] = flags;
+    out_buf[pos++] = artist_len;
+    if (artist_len > 0) {
+        memcpy(&out_buf[pos], cd_text->artist, artist_len);
+        pos += artist_len;
+    }
+    out_buf[pos++] = title_len;
+    if (title_len > 0) {
+        memcpy(&out_buf[pos], cd_text->title, title_len);
+        pos += title_len;
+    }
+
+    uint16_t sum = len + HIWORLD_CMD_CD_TEXT;
+    for (size_t i = 4; i < pos; i++) {
+        sum += out_buf[i];
+    }
+    out_buf[pos++] = (uint8_t)((sum - 1) & 0xFF);
+    return pos;
+}
+
+size_t build_hiworld_cd_list_row(const vehicle_cd_list_t *cd_list, uint8_t row_index, uint8_t *out_buf, size_t max_out) {
+    if (!cd_list || !out_buf || row_index >= PSA_RD4_CD_LIST_ROWS) return 0;
+
+    const vehicle_cd_list_row_t *row = &cd_list->rows[row_index];
+    bool has_row = (row_index < cd_list->row_count);
+    uint8_t artist_len = has_row ? row->artist_len : 0;
+    uint8_t title_len  = has_row ? row->title_len  : 0;
+    if (artist_len > PSA_RD4_CD_TEXT_MAX_LEN) artist_len = PSA_RD4_CD_TEXT_MAX_LEN;
+    if (title_len  > PSA_RD4_CD_TEXT_MAX_LEN) title_len  = PSA_RD4_CD_TEXT_MAX_LEN;
+
+    uint8_t flags = 0;
+    if (has_row && cd_list->active_track != 0 &&
+        (uint16_t)(cd_list->start_track + row_index) == (uint16_t)cd_list->active_track) {
+        flags |= 0x01; /* Highlighted / active row */
+    }
+    if (row_index == (PSA_RD4_CD_LIST_ROWS - 1)) {
+        flags |= 0x02; /* Last row in 4-row batch */
+    }
+
+    uint8_t len = (uint8_t)(6 + artist_len + title_len); /* 6..46 */
+    if (max_out < (size_t)(5 + len)) return 0;
+
+    out_buf[0] = HIWORLD_SYNC_1;
+    out_buf[1] = HIWORLD_SYNC_2;
+    out_buf[2] = len;
+    out_buf[3] = HIWORLD_CMD_CD_LIST; /* 0x99 */
+
+    size_t pos = 4;
+    out_buf[pos++] = cd_list->total_tracks;
+    out_buf[pos++] = cd_list->start_track;
+    out_buf[pos++] = row_index;
+    out_buf[pos++] = flags;
+    out_buf[pos++] = artist_len;
+    if (artist_len > 0) {
+        memcpy(&out_buf[pos], row->artist, artist_len);
+        pos += artist_len;
+    }
+    out_buf[pos++] = title_len;
+    if (title_len > 0) {
+        memcpy(&out_buf[pos], row->title, title_len);
+        pos += title_len;
+    }
+
+    uint16_t sum = len + HIWORLD_CMD_CD_LIST;
+    for (size_t i = 4; i < pos; i++) {
+        sum += out_buf[i];
+    }
+    out_buf[pos++] = (uint8_t)((sum - 1) & 0xFF);
+    return pos;
+}
+
 size_t build_hiworld_radio_preset_freqs(const vehicle_radio_t *radio, uint8_t *out_buf, size_t max_out) {
     if (!radio || !out_buf || max_out < 18) return 0;
 

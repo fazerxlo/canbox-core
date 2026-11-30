@@ -982,4 +982,187 @@ void test_peugeot_407_rd4_source_transition_mute(void) {
     TEST_ASSERT_EQUAL_HEX8(0xFF, media.radio.source_mode);
 }
 
+void test_peugeot_407_rd4_cd_text_0x0a4_and_cmd_0x98(void) {
+    vehicle_media_t media;
+    psa_isotp_rx_ctx_t isotp;
+    psa_rd4_media_init(&media, &isotp);
+
+    /* Pre-populate RadioText to prove CD-Text (0x20) does not overwrite RDS RadioText */
+    strcpy(media.radio.radio_text, "RMF FM RADIO");
+    media.radio.radio_text_len = 12;
+
+    /* 1. Clear-on-seek Single Frame from live bench dump (0x0A4: 05 20 00 00 00 00) */
+    const uint8_t sf_clear[] = { 0x05, 0x20, 0x00, 0x00, 0x00, 0x00 };
+    TEST_ASSERT_EQUAL_INT(PSA_RD4_ISOTP_CD_TEXT_UPDATED,
+                          psa_rd4_process_can_0x0a4_media(&media, &isotp, sf_clear, sizeof(sf_clear)));
+    TEST_ASSERT_TRUE(media.cd_text.valid);
+    TEST_ASSERT_TRUE(media.cd_text.seeking);
+    TEST_ASSERT_EQUAL_UINT8(0, media.cd_text.track_num);
+    TEST_ASSERT_EQUAL_UINT8(0, media.cd_text.artist_len);
+    TEST_ASSERT_EQUAL_UINT8(0, media.cd_text.title_len);
+    TEST_ASSERT_EQUAL_STRING("RMF FM RADIO", media.radio.radio_text);
+
+    /* Verify Cmd 0x98 clear-on-seek frame: 5A A5 04 98 00 01 00 00 CS */
+    uint8_t out[64];
+    size_t len = build_hiworld_cd_text(&media.cd_text, out, sizeof(out));
+    TEST_ASSERT_EQUAL_UINT(9, len);
+    TEST_ASSERT_EQUAL_HEX8(0x5A, out[0]);
+    TEST_ASSERT_EQUAL_HEX8(0xA5, out[1]);
+    TEST_ASSERT_EQUAL_HEX8(0x04, out[2]);
+    TEST_ASSERT_EQUAL_HEX8(0x98, out[3]);
+    TEST_ASSERT_EQUAL_HEX8(0x00, out[4]); /* track_num */
+    TEST_ASSERT_EQUAL_HEX8(0x01, out[5]); /* flags: bit 0 = seeking/clear */
+    TEST_ASSERT_EQUAL_HEX8(0x00, out[6]); /* artist_len */
+    TEST_ASSERT_EQUAL_HEX8(0x00, out[7]); /* title_len */
+    TEST_ASSERT_EQUAL_HEX8((uint8_t)((0x04 + 0x98 + 0x01 - 1) & 0xFF), out[8]);
+
+    /* 2. Active track 44-byte ISO-TP payload from live bench dump:
+     *    Header: 20 00 58 04 (Track 4)
+     *    Artist: "P.T. Adamczyk" (20B null-padded)
+     *    Title:  "Kang Tao Down" (20B null-padded)
+     */
+    const uint8_t payload[44] = {
+        0x20, 0x00, 0x58, 0x04,
+        'P', '.', 'T', '.', ' ', 'A', 'd', 'a', 'm', 'c', 'z', 'y', 'k', 0, 0, 0, 0, 0, 0, 0,
+        'K', 'a', 'n', 'g', ' ', 'T', 'a', 'o', ' ', 'D', 'o', 'w', 'n', 0, 0, 0, 0, 0, 0, 0
+    };
+    uint8_t ff[8] = { 0x10, 0x2C, payload[0], payload[1], payload[2], payload[3], payload[4], payload[5] };
+    TEST_ASSERT_EQUAL_INT(PSA_RD4_ISOTP_NONE,
+                          psa_rd4_process_can_0x0a4_media(&media, &isotp, ff, sizeof(ff)));
+
+    size_t off = 6;
+    uint8_t sn = 1;
+    psa_rd4_isotp_result_t res = PSA_RD4_ISOTP_NONE;
+    while (off < sizeof(payload)) {
+        uint8_t cf[8];
+        memset(cf, 0, sizeof(cf));
+        cf[0] = (uint8_t)(0x20 | (sn & 0x0F));
+        size_t chunk = (sizeof(payload) - off > 7) ? 7 : (sizeof(payload) - off);
+        memcpy(&cf[1], &payload[off], chunk);
+        off += chunk;
+        sn = (uint8_t)((sn + 1) & 0x0F);
+        res = psa_rd4_process_can_0x0a4_media(&media, &isotp, cf, sizeof(cf));
+    }
+    TEST_ASSERT_EQUAL_INT(PSA_RD4_ISOTP_CD_TEXT_UPDATED, res);
+    TEST_ASSERT_TRUE(media.cd_text.valid);
+    TEST_ASSERT_FALSE(media.cd_text.seeking);
+    TEST_ASSERT_EQUAL_UINT8(4, media.cd_text.track_num);
+    TEST_ASSERT_EQUAL_UINT8(13, media.cd_text.artist_len);
+    TEST_ASSERT_EQUAL_STRING("P.T. Adamczyk", media.cd_text.artist);
+    TEST_ASSERT_EQUAL_UINT8(13, media.cd_text.title_len);
+    TEST_ASSERT_EQUAL_STRING("Kang Tao Down", media.cd_text.title);
+    TEST_ASSERT_EQUAL_STRING("RMF FM RADIO", media.radio.radio_text);
+
+    /* Verify Cmd 0x98 valid text frame */
+    len = build_hiworld_cd_text(&media.cd_text, out, sizeof(out));
+    TEST_ASSERT_EQUAL_UINT(5 + 4 + 13 + 13, len);
+    TEST_ASSERT_EQUAL_HEX8(0x5A, out[0]);
+    TEST_ASSERT_EQUAL_HEX8(0xA5, out[1]);
+    TEST_ASSERT_EQUAL_UINT8(30, out[2]);   /* LEN = 4 + 13 + 13 */
+    TEST_ASSERT_EQUAL_HEX8(0x98, out[3]);
+    TEST_ASSERT_EQUAL_UINT8(4, out[4]);    /* track_num */
+    TEST_ASSERT_EQUAL_HEX8(0x00, out[5]);  /* flags */
+    TEST_ASSERT_EQUAL_UINT8(13, out[6]);   /* artist_len */
+    TEST_ASSERT_EQUAL_MEMORY("P.T. Adamczyk", &out[7], 13);
+    TEST_ASSERT_EQUAL_UINT8(13, out[20]);  /* title_len */
+    TEST_ASSERT_EQUAL_MEMORY("Kang Tao Down", &out[21], 13);
+    uint16_t sum = out[2] + out[3];
+    for (size_t i = 4; i < len - 1; i++) sum += out[i];
+    TEST_ASSERT_EQUAL_HEX8((uint8_t)((sum - 1) & 0xFF), out[len - 1]);
+}
+
+void test_peugeot_407_rd4_cd_list_0x125_and_cmd_0x99(void) {
+    vehicle_media_t media;
+    psa_isotp_rx_ctx_t isotp;
+    psa_rd4_media_init(&media, &isotp);
+
+    /* Pre-populate FM preset 0 to prove CD list (0x70) never corrupts FM presets */
+    strcpy(media.radio.preset_names[0], "RMF FM  ");
+    media.cdc.track_num = 11; /* Active track is 11 (row 2 in 9..12 window) */
+
+    /* Build 166-byte 0x125 CD-Text list payload from live bench dump */
+    uint8_t payload[166];
+    memset(payload, 0, sizeof(payload));
+    payload[0] = 0x70; /* CD-Text list header */
+    payload[1] = 0x12; /* 18 total tracks */
+    payload[2] = 0x09; /* start track = 9 */
+    payload[3] = 0x41; /* 4 records */
+    payload[4] = 0xFF;
+    payload[5] = 0x00;
+    memcpy(&payload[6 + 0 * 40],      "P.T. Adamczyk", 13);
+    memcpy(&payload[6 + 0 * 40 + 20], "Atlantis", 8);
+    memcpy(&payload[6 + 1 * 40],      "Marcin Przybylowicz", 19);
+    memcpy(&payload[6 + 1 * 40 + 20], "Cyberninja", 10);
+    memcpy(&payload[6 + 2 * 40],      "Paul Leonard-Morgan", 19);
+    memcpy(&payload[6 + 2 * 40 + 20], "The Sacred", 10);
+    memcpy(&payload[6 + 3 * 40],      "Paul Leonard-Morgan", 19);
+    memcpy(&payload[6 + 3 * 40 + 20], "Tower Lockdown", 14);
+
+    /* Feed via ISO-TP FF + CFs */
+    uint8_t ff[8] = { 0x10, 0xA6, payload[0], payload[1], payload[2], payload[3], payload[4], payload[5] };
+    TEST_ASSERT_EQUAL_INT(PSA_RD4_ISOTP_NONE,
+                          psa_rd4_process_can_0x125_media(&media, &isotp, ff, sizeof(ff)));
+
+    size_t off = 6;
+    uint8_t sn = 1;
+    psa_rd4_isotp_result_t res = PSA_RD4_ISOTP_NONE;
+    while (off < sizeof(payload)) {
+        uint8_t cf[8];
+        memset(cf, 0, sizeof(cf));
+        cf[0] = (uint8_t)(0x20 | (sn & 0x0F));
+        size_t chunk = (sizeof(payload) - off > 7) ? 7 : (sizeof(payload) - off);
+        memcpy(&cf[1], &payload[off], chunk);
+        off += chunk;
+        sn = (uint8_t)((sn + 1) & 0x0F);
+        res = psa_rd4_process_can_0x125_media(&media, &isotp, cf, sizeof(cf));
+    }
+
+    TEST_ASSERT_EQUAL_INT(PSA_RD4_ISOTP_CD_LIST_UPDATED, res);
+    TEST_ASSERT_TRUE(media.cd_list.valid);
+    TEST_ASSERT_EQUAL_UINT8(18, media.cd_list.total_tracks);
+    TEST_ASSERT_EQUAL_UINT8(9, media.cd_list.start_track);
+    TEST_ASSERT_EQUAL_UINT8(4, media.cd_list.row_count);
+    TEST_ASSERT_EQUAL_UINT8(11, media.cd_list.active_track);
+    TEST_ASSERT_EQUAL_STRING("P.T. Adamczyk", media.cd_list.rows[0].artist);
+    TEST_ASSERT_EQUAL_STRING("Atlantis", media.cd_list.rows[0].title);
+    TEST_ASSERT_EQUAL_STRING("Marcin Przybylowicz", media.cd_list.rows[1].artist);
+    TEST_ASSERT_EQUAL_STRING("Cyberninja", media.cd_list.rows[1].title);
+    TEST_ASSERT_EQUAL_STRING("Paul Leonard-Morgan", media.cd_list.rows[2].artist);
+    TEST_ASSERT_EQUAL_STRING("The Sacred", media.cd_list.rows[2].title);
+    TEST_ASSERT_EQUAL_STRING("Paul Leonard-Morgan", media.cd_list.rows[3].artist);
+    TEST_ASSERT_EQUAL_STRING("Tower Lockdown", media.cd_list.rows[3].title);
+
+    /* FM preset names untouched */
+    TEST_ASSERT_EQUAL_STRING("RMF FM  ", media.radio.preset_names[0]);
+
+    /* Active track CD-Text backfilled when previously invalid */
+    TEST_ASSERT_TRUE(media.cd_text.valid);
+    TEST_ASSERT_EQUAL_UINT8(11, media.cd_text.track_num);
+    TEST_ASSERT_EQUAL_STRING("Paul Leonard-Morgan", media.cd_text.artist);
+    TEST_ASSERT_EQUAL_STRING("The Sacred", media.cd_text.title);
+
+    /* Verify Cmd 0x99 Row 2 (highlighted) and Row 3 (last row in batch) */
+    uint8_t out[64];
+    size_t len2 = build_hiworld_cd_list_row(&media.cd_list, 2, out, sizeof(out));
+    TEST_ASSERT_EQUAL_UINT(5 + 6 + 19 + 10, len2);
+    TEST_ASSERT_EQUAL_HEX8(0x99, out[3]);
+    TEST_ASSERT_EQUAL_UINT8(18, out[4]);   /* total_tracks */
+    TEST_ASSERT_EQUAL_UINT8(9, out[5]);    /* start_track */
+    TEST_ASSERT_EQUAL_UINT8(2, out[6]);    /* row_index */
+    TEST_ASSERT_EQUAL_HEX8(0x01, out[7]);  /* flags: highlighted */
+    TEST_ASSERT_EQUAL_UINT8(19, out[8]);
+    TEST_ASSERT_EQUAL_MEMORY("Paul Leonard-Morgan", &out[9], 19);
+    TEST_ASSERT_EQUAL_UINT8(10, out[28]);
+    TEST_ASSERT_EQUAL_MEMORY("The Sacred", &out[29], 10);
+
+    size_t len3 = build_hiworld_cd_list_row(&media.cd_list, 3, out, sizeof(out));
+    TEST_ASSERT_EQUAL_UINT(5 + 6 + 19 + 14, len3);
+    TEST_ASSERT_EQUAL_HEX8(0x99, out[3]);
+    TEST_ASSERT_EQUAL_UINT8(3, out[6]);    /* row_index */
+    TEST_ASSERT_EQUAL_HEX8(0x02, out[7]);  /* flags: last row in batch */
+    uint16_t sum = out[2] + out[3];
+    for (size_t i = 4; i < len3 - 1; i++) sum += out[i];
+    TEST_ASSERT_EQUAL_HEX8((uint8_t)((sum - 1) & 0xFF), out[len3 - 1]);
+}
+
 

@@ -65,6 +65,8 @@
 | `[-]` | `0x8C` | Clock Sync Feedback | `0x08` | `0x228` | `hiworld_connection.c` | BSI cluster clock read-back to Android planned |
 | `[-]` | `0x93` | Factory RD4 Host Info | `0x03` | `0x165` | `hiworld_connection.h` | Active source/power emitted via `0x84`/`0x97` |
 | `[x]` | `0x97` | CD & CDC Playback State | `0x0B` | `0x325`, `0x365`, `0x3A5`, `0x3A6` | `psa_407_rd4_audio.c`, `can_router.c` | Track, disc slot 1..6, elapsed min/sec, repeat/shuffle |
+| `[x]` | `0x98` | CD-Text Active Track Info | `4..44` | `0x0A4` (`0x20`) | `psa_407_rd4_audio.c`, `hiworld_psa_builders.c` | Track #, seek-clear flag, length-prefixed Artist & Title (≤20 B each) |
+| `[x]` | `0x99` | CD-Text 4-Track List Row | `6..46` | `0x125` (`0x70`) | `psa_407_rd4_audio.c`, `hiworld_psa_builders.c` | 1 row/frame (`row_index 0..3`), highlight & batch-end flags |
 | `[x]` | `0xC1` | System Units Broadcast | `0x04` | Fixed | `hiworld_connection.c` | L/100km, km/h, Celsius (`0x28, 0x20, 0x00`) |
 | `[ ]` | `0xC2` | Date & Time Broadcast | `0x08` | `0x228` | `hiworld_connection.c` | Uplink clock broadcast planned |
 | `[-]` | `0xCB` | Powertrain Telemetry | `0x0B` | `0x0B6`, `0x165` | `psa_407_telemetry.c` | Extended powertrain packet packing planned |

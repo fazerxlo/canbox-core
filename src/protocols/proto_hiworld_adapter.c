@@ -275,6 +275,7 @@ static void on_hiworld_packet_received(const hiworld_packet_t *packet) {
         const vehicle_state_t *st = can_router_get_state();
         if (st && st->media.radio.source_mode >= 0x20) {
             hu_protocol_send_media_state(NULL);
+            hu_protocol_send_cd_text(NULL);
         }
         psa_source_arbiter_trigger_station_list();
     } else if (packet->cmd == HIWORLD_CMD_DOWNLINK_RD4_CTRL) { /* 0xF1 */
@@ -317,9 +318,17 @@ static void on_hiworld_packet_received(const hiworld_packet_t *packet) {
     } else if ((packet->cmd == 0x11 || packet->cmd == 0x12) && packet->payload_len == 0) {
         /* Head Unit resume query forwardType(0x11)/0x12: immediate retransmit of CDC media state */
         hu_protocol_send_media_state(NULL);
+        hu_protocol_send_cd_text(NULL);
     } else if (packet->cmd == HIWORLD_CMD_AUDIO_SOURCE) {
         if (packet->payload_len >= 2) {
             psa_source_arbiter_handle_hu_cmd(packet->payload[0], packet->payload[1]);
+            if (packet->payload[0] == 0x03 && packet->payload[1] == 0x02) {
+                const vehicle_state_t *st = can_router_get_state();
+                if (st && st->media.cd_text.valid &&
+                    (st->media.radio.source_mode == 0x20 || st->media.radio.source_mode == 0x30)) {
+                    hu_protocol_send_cd_text(&st->media.cd_text);
+                }
+            }
         }
     } else if (packet->cmd == HIWORLD_CMD_CENTRAL_SETTING1 || /* 0x7B */
                packet->cmd == HIWORLD_CMD_CENTRAL_SETTING2 || /* 0x7D */
@@ -872,10 +881,12 @@ static void hiworld_send_audio_settings(const vehicle_audio_settings_t *audio) {
     }
 }
 
-static vehicle_radio_t s_cached_radio_state;
-static vehicle_cdc_t   s_cached_cdc_state;
-static bool            s_cached_radio_valid = false;
-static bool            s_cached_cdc_valid = false;
+static vehicle_radio_t   s_cached_radio_state;
+static vehicle_cdc_t     s_cached_cdc_state;
+static vehicle_cd_text_t s_cached_cd_text;
+static bool              s_cached_radio_valid = false;
+static bool              s_cached_cdc_valid = false;
+static bool              s_cached_cd_text_valid = false;
 
 static void hiworld_send_radio_state(const vehicle_radio_t *radio) {
     if (radio != NULL) {
@@ -983,6 +994,43 @@ static void hiworld_send_media_state(const vehicle_cdc_t *cdc) {
     size_t len = proto_hiworld_serialize(HIWORLD_CMD_CAR_MEDIA_STATE, payload, sizeof(payload), tx_buf, sizeof(tx_buf));
     if (len > 0) {
         hal_uart_write(tx_buf, len);
+    }
+}
+
+static void hiworld_send_cd_text(const vehicle_cd_text_t *cd_text) {
+    if (cd_text != NULL) {
+        if (!cd_text->valid) return;
+        s_cached_cd_text = *cd_text;
+        s_cached_cd_text_valid = true;
+    } else {
+        if (!s_cached_cd_text_valid) {
+            const vehicle_state_t *st = can_router_get_state();
+            if (st != NULL && st->media.cd_text.valid) {
+                s_cached_cd_text = st->media.cd_text;
+                s_cached_cd_text_valid = true;
+            } else {
+                return;
+            }
+        }
+        cd_text = &s_cached_cd_text;
+    }
+
+    uint8_t tx_buf[64];
+    size_t tx_len = build_hiworld_cd_text(cd_text, tx_buf, sizeof(tx_buf));
+    if (tx_len > 0) {
+        hal_uart_write(tx_buf, tx_len);
+    }
+}
+
+static void hiworld_send_cd_list(const vehicle_cd_list_t *cd_list) {
+    if (!cd_list || !cd_list->valid) return;
+
+    uint8_t tx_buf[64];
+    for (uint8_t row = 0; row < PSA_RD4_CD_LIST_ROWS; row++) {
+        size_t tx_len = build_hiworld_cd_list_row(cd_list, row, tx_buf, sizeof(tx_buf));
+        if (tx_len > 0) {
+            hal_uart_write(tx_buf, tx_len);
+        }
     }
 }
 
@@ -1095,6 +1143,8 @@ const hu_protocol_driver_t g_hu_protocol_hiworld = {
     .send_radio_text = hiworld_send_radio_text,
     .send_radio_presets = hiworld_send_radio_presets,
     .send_media_state = hiworld_send_media_state,
+    .send_cd_text = hiworld_send_cd_text,
+    .send_cd_list = hiworld_send_cd_list,
     .send_feature_enables = hiworld_send_feature_enables,
     .send_central_state1 = hiworld_send_central_state1,
     .send_central_state2 = hiworld_send_central_state2,
