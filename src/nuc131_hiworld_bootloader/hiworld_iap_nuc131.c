@@ -265,6 +265,7 @@ void iap_run(void) {
                     for (int k = 0; k < 6; k++) {
                         uart_recv_byte(&dummy, 5000);
                     }
+                    GPIOA_DOUT |= (1U << 8); /* Keep ACC ON while host is retrying */
                     idle_prompts = 0;
                 }
             } else {
@@ -290,6 +291,10 @@ void iap_run(void) {
 
         uint8_t record[IAP_REC_SIZE];
         uint8_t key[4] = {0};
+        uint32_t pending_sp = 0xFFFFFFFFUL;
+        uint32_t pending_reset = 0xFFFFFFFFUL;
+        bool has_pending_vectors = false;
+        bool flash_modified = false;
 
         /* Phase 3: Receive 136-byte records */
         while (1) {
@@ -336,15 +341,30 @@ void iap_run(void) {
             /* Erase new 512-byte flash page on demand at page boundary */
             if ((rec_target_addr % FMC_PAGE_SIZE) == 0) {
                 fmc_erase_page(rec_target_addr);
+                flash_modified = true;
             }
 
-            /* Program 128 bytes (32 words) with write verification */
+            /* Program 128 bytes (32 words) with write verification.
+             * Defer committing the first two vector words (MSP & Reset_Handler at APP_BASE_ADDR)
+             * until EOF arrives so any mid-transfer timeout, abort, or power loss leaves
+             * 0x2000..0x2007 erased (0xFFFFFFFF) and keeps the bootloader in 'U' recovery mode. */
             bool write_ok = true;
             for (int w = 0; w < 32; w++) {
                 uint32_t word = (uint32_t)record[w * 4 + 0] |
                                 ((uint32_t)record[w * 4 + 1] << 8) |
                                 ((uint32_t)record[w * 4 + 2] << 16) |
                                 ((uint32_t)record[w * 4 + 3] << 24);
+                if (rec_target_addr == APP_BASE_ADDR) {
+                    if (w == 0) {
+                        pending_sp = word;
+                        continue;
+                    }
+                    if (w == 1) {
+                        pending_reset = word;
+                        has_pending_vectors = true;
+                        continue;
+                    }
+                }
                 if (!fmc_program_word(rec_target_addr + (w * 4), word)) {
                     write_ok = false;
                     break;
@@ -358,6 +378,15 @@ void iap_run(void) {
 
             /* Check EOF flag (Byte 131) */
             if (record[131] == 0x01) {
+                /* Atomic commit: write deferred MSP & Reset_Handler only after full image is flashed */
+                if (has_pending_vectors) {
+                    if (!fmc_program_word(APP_BASE_ADDR + 0, pending_sp) ||
+                        !fmc_program_word(APP_BASE_ADDR + 4, pending_reset)) {
+                        uart_send_byte(0x50); /* 'P' = Flash write verify failure */
+                        break;
+                    }
+                }
+
                 fmc_lock();
                 uart_send_byte(0x45); /* 'E' = Success */
 
@@ -373,12 +402,21 @@ void iap_run(void) {
             uart_send_byte(0x53); /* 'S' */
         }
 
+        /* If flash was modified before aborting without EOF, ensure vector table is invalidated
+         * so cold boots and retries remain in bootloader 'U' mode instead of faulting. */
+        if (flash_modified) {
+            if (*(volatile uint32_t *)(APP_BASE_ADDR + 0) != 0xFFFFFFFFUL ||
+                *(volatile uint32_t *)(APP_BASE_ADDR + 4) != 0xFFFFFFFFUL) {
+                fmc_erase_page(APP_BASE_ADDR);
+            }
+        }
+
         fmc_lock();
         app_sp    = *(volatile uint32_t *)(APP_BASE_ADDR + 0);
         app_reset = *(volatile uint32_t *)(APP_BASE_ADDR + 4);
         app_valid = (app_sp >= 0x20000400 && app_sp <= 0x20002000 &&
                      (app_reset & 1) && app_reset >= APP_BASE_ADDR && app_reset < APP_MAX_ADDR);
-        if (app_valid) {
+        if (app_valid && !flash_modified) {
             jump_to_app();
         }
     }

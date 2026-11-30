@@ -96,40 +96,21 @@ def flash_binary(client: OpenOcdClient, bin_path: str, base_addr: int, force_ful
     dirty_pages = []
     skipped_pages = 0
 
-    for p in range(total_pages):
-        page_addr = base_addr + p * PAGE_SIZE
-        page_data = data[p * PAGE_SIZE : (p + 1) * PAGE_SIZE]
-        expected_words = [
-            int.from_bytes(page_data[w : w + 4], "little")
-            for w in range(0, PAGE_SIZE, 4)
-        ]
-
-        if not force_full:
-            current_words = read_words(client, page_addr, words_per_page)
-            if len(current_words) == words_per_page and current_words == expected_words:
-                skipped_pages += 1
-                continue
-
-        dirty_pages.append((p, page_addr, expected_words))
-
-        # 1. Erase page
-        client.cmd(f"mww 0x5000C004 0x{page_addr:08X}; mww 0x5000C00C 0x22; mww 0x5000C010 0x01")
-        # Poll ISPTRG until page erase completes
+    def erase_page(addr: int):
+        client.cmd(f"mww 0x5000C004 0x{addr:08X}; mww 0x5000C00C 0x22; mww 0x5000C010 0x01")
         for _ in range(50):
             res = client.cmd("mdw 0x5000C010 1")
             if "00000000" in res:
                 break
             time.sleep(0.002)
 
-        # 2. Program words in page
+    def program_page_words(addr: int, words: list):
         cmds = []
-        for idx, val in enumerate(expected_words):
+        for idx, val in enumerate(words):
             if val != 0xFFFFFFFF: # Skip blank words
-                word_addr = page_addr + idx * 4
+                word_addr = addr + idx * 4
                 cmds.append(f"mww 0x5000C004 0x{word_addr:08X}; mww 0x5000C008 0x{val:08X}; mww 0x5000C00C 0x21; mww 0x5000C010 0x01")
-
         if cmds:
-            # Send batch of words in chunks of 4 and poll completion
             chunk_size = 4
             for i in range(0, len(cmds), chunk_size):
                 client.cmd("; ".join(cmds[i : i + chunk_size]))
@@ -139,7 +120,43 @@ def flash_binary(client: OpenOcdClient, bin_path: str, base_addr: int, force_ful
                         break
                     time.sleep(0.001)
 
-        print(f"    - Programmed page {p + 1}/{total_pages} ({len(dirty_pages)} modified, {skipped_pages} unchanged)...", end="\r")
+    # First pass: scan which pages actually differ
+    pending_pages = []
+    page0_entry = None
+    for p in range(total_pages):
+        page_addr = base_addr + p * PAGE_SIZE
+        page_data = data[p * PAGE_SIZE : (p + 1) * PAGE_SIZE]
+        expected_words = [
+            int.from_bytes(page_data[w : w + 4], "little")
+            for w in range(0, PAGE_SIZE, 4)
+        ]
+        if p == 0:
+            page0_entry = (p, page_addr, expected_words)
+
+        if not force_full:
+            current_words = read_words(client, page_addr, words_per_page)
+            if len(current_words) == words_per_page and current_words == expected_words:
+                skipped_pages += 1
+                continue
+        pending_pages.append((p, page_addr, expected_words))
+
+    # For application flash (0x2000), erase page 0 (vector table) FIRST and program it LAST
+    # so any interrupted ST-Link flash leaves 0x2000 erased (0xFFFFFFFF) in bootloader recovery mode.
+    atomic_app = (base_addr == 0x2000 and total_pages > 1 and len(pending_pages) > 0)
+    if atomic_app:
+        if all(p != 0 for p, _, _ in pending_pages):
+            skipped_pages = max(0, skipped_pages - 1)
+        else:
+            pending_pages = [entry for entry in pending_pages if entry[0] != 0]
+        erase_page(base_addr)
+        pending_pages.append(page0_entry)
+
+    for idx_done, (p, page_addr, expected_words) in enumerate(pending_pages, start=1):
+        dirty_pages.append((p, page_addr, expected_words))
+        if not (atomic_app and p == 0):
+            erase_page(page_addr)
+        program_page_words(page_addr, expected_words)
+        print(f"    - Programmed page {p + 1}/{total_pages} ({idx_done}/{len(pending_pages)} modified, {skipped_pages} unchanged)...", end="\r")
 
     if dirty_pages:
         print()
