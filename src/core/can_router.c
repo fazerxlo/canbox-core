@@ -472,9 +472,9 @@ void can_router_process_can(const can_frame_t *frame) {
                 uint8_t old_src = s_last_sent_state.media.radio.source_mode;
                 uint8_t new_src = s_current_state.media.radio.source_mode;
 
-                /* If transitioning away from CD (0x20/0x30), notify HU that CD playback has stopped */
-                bool old_is_cd = (old_src == 0x20 || old_src == 0x30);
-                bool new_is_cd = (new_src == 0x20 || new_src == 0x30);
+                /* If transitioning away from CD/CDC (0x20/0x30/0x31), notify HU that CD playback has stopped */
+                bool old_is_cd = (old_src == 0x20 || old_src == 0x30 || old_src == 0x31);
+                bool new_is_cd = (new_src == 0x20 || new_src == 0x30 || new_src == 0x31);
                 if (old_is_cd && !new_is_cd) {
                     s_current_state.media.cdc.play_status = 0x01; /* Pause/Stop */
                     hu_protocol_send_media_state(&s_current_state.media.cdc);
@@ -534,7 +534,7 @@ void can_router_process_can(const can_frame_t *frame) {
     if (s_current_state.dirty.cdc) {
         s_current_state.dirty.cdc = false;
         uint8_t src = s_current_state.media.radio.source_mode;
-        bool is_cd_source = (src == 0x20 || src == 0x30 ||
+        bool is_cd_source = (src == 0x20 || src == 0x30 || src == 0x31 ||
                              (!s_current_state.media.radio.present && s_current_state.media.cdc.active_disc != 0));
         if (is_cd_source && memcmp(&s_current_state.media.cdc, &s_last_sent_state.media.cdc, sizeof(vehicle_cdc_t)) != 0) {
             if (psa_source_arbiter_is_source_filtered()) {
@@ -550,7 +550,7 @@ void can_router_process_can(const can_frame_t *frame) {
     if (s_current_state.dirty.cd_text) {
         s_current_state.dirty.cd_text = false;
         uint8_t src = s_current_state.media.radio.source_mode;
-        bool is_cd_source = (src == 0x20 || src == 0x30 || !s_current_state.media.radio.present);
+        bool is_cd_source = (src == 0x20 || src == 0x30 || src == 0x31 || !s_current_state.media.radio.present);
         if (is_cd_source && s_current_state.media.cd_text.valid &&
             !psa_source_arbiter_is_source_filtered()) {
             hu_protocol_send_cd_text(&s_current_state.media.cd_text);
@@ -562,7 +562,7 @@ void can_router_process_can(const can_frame_t *frame) {
     if (s_current_state.dirty.cd_list) {
         s_current_state.dirty.cd_list = false;
         uint8_t src = s_current_state.media.radio.source_mode;
-        bool is_cd_source = (src == 0x20 || src == 0x30 || !s_current_state.media.radio.present);
+        bool is_cd_source = (src == 0x20 || src == 0x30 || src == 0x31 || !s_current_state.media.radio.present);
         if (is_cd_source && s_current_state.media.cd_list.valid &&
             !psa_source_arbiter_is_source_filtered()) {
             hu_protocol_send_cd_list(&s_current_state.media.cd_list);
@@ -586,9 +586,9 @@ void can_router_push_radio_and_media_state(void) {
     uint8_t old_src = s_last_sent_state.media.radio.source_mode;
     uint8_t new_src = s_current_state.media.radio.source_mode;
 
-    /* If transitioning away from CD (0x20/0x30), notify HU that CD playback has stopped */
-    bool old_is_cd = (old_src == 0x20 || old_src == 0x30);
-    bool new_is_cd = (new_src == 0x20 || new_src == 0x30);
+    /* If transitioning away from CD/CDC (0x20/0x30/0x31), notify HU that CD playback has stopped */
+    bool old_is_cd = (old_src == 0x20 || old_src == 0x30 || old_src == 0x31);
+    bool new_is_cd = (new_src == 0x20 || new_src == 0x30 || new_src == 0x31);
     if (old_is_cd && !new_is_cd) {
         s_current_state.media.cdc.play_status = 0x01; /* Pause/Stop */
         hu_protocol_send_media_state(&s_current_state.media.cdc);
@@ -606,7 +606,8 @@ void can_router_push_radio_and_media_state(void) {
             s_current_state.dirty.radio_text = false;
         }
     } else if (s_current_state.media.radio.source_mode == 0x20 ||
-               s_current_state.media.radio.source_mode == 0x30) {
+               s_current_state.media.radio.source_mode == 0x30 ||
+               s_current_state.media.radio.source_mode == 0x31) {
         hu_protocol_send_media_state(&s_current_state.media.cdc);
         s_last_sent_state.media.cdc = s_current_state.media.cdc;
         if (s_current_state.media.cd_text.valid) {
@@ -691,7 +692,8 @@ void can_router_push_media_header(void) {
     if (!psa_source_arbiter_is_source_filtered()) {
         hu_protocol_send_radio_state(&s_current_state.media.radio);
         if (s_current_state.media.radio.source_mode == 0x20 ||
-            s_current_state.media.radio.source_mode == 0x30) {
+            s_current_state.media.radio.source_mode == 0x30 ||
+            s_current_state.media.radio.source_mode == 0x31) {
             hu_protocol_send_media_state(&s_current_state.media.cdc);
             if (s_current_state.media.cd_text.valid) {
                 hu_protocol_send_cd_text(&s_current_state.media.cd_text);
@@ -862,7 +864,8 @@ void can_router_periodic_100ms(void) {
                     hu_protocol_send_radio_text(s_current_state.media.radio.radio_text, s_current_state.media.radio.radio_text_len);
                 }
             } else if (s_current_state.media.radio.source_mode == 0x20 ||
-                       s_current_state.media.radio.source_mode == 0x30) {
+                       s_current_state.media.radio.source_mode == 0x30 ||
+                       s_current_state.media.radio.source_mode == 0x31) {
                 hu_protocol_send_media_state(&s_current_state.media.cdc);
                 if (s_current_state.media.cd_text.valid) {
                     hu_protocol_send_cd_text(&s_current_state.media.cd_text);
