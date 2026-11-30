@@ -20,7 +20,7 @@ End-to-end runbook for live debugging, multi-stream capture, firmware/APK deploy
 > [!CAUTION]
 > **Live State Preservation Gate:** Many vehicle/UI bugs only occur in a specific runtime state and **disappear if the Canbox MCU or Head Unit app restarts**.
 > Until you have captured the live bug state AND the user **explicitly agrees** to flash, deploy, or restart:
-> 1. **DO NOT start OpenOCD or run `nuc131_flasher.py`** (connecting OpenOCD with `reset-init` or flashing immediately halts/resets the NUC131 MCU and wipes RAM state).
+> 1. **DO NOT reset, halt, or flash the MCU (`reset halt`, `reset init`, `nuc131_flasher.py`)** before capturing live state (wipes RAM and clears fault/runtime context). Starting `openocd -f openocd_nuc131.cfg` alone is **read-only** and safe for passive `targets`/`mdw`/`dump_image` inspection when diagnosing an unresponsive MCU.
 > 2. **DO NOT run `build_and_deploy.sh`, `adb_upload.sh`, `adb install`, or `am force-stop com.qf.vehicle`** (restarts the Android app and clears UI/service state; use `--no-deploy` if pre-building).
 > 3. **DO NOT inject CAN frames (`cansend`), wakeup pulses, or start/stop Simulator** while diagnosing a live bug unless asked.
 > 4. **Start with Passive Capture Only:** Use `candump`, `adb logcat -d`, `adb shell uiautomator dump`, `adb shell screencap`, or `tools/record_repro_session.py`.
@@ -45,9 +45,10 @@ Use relative paths from `canbox-core` workspace root:
 Run this **100% passive, non-destructive** check in a single turn to verify **ADB**, **`can0`**, and detect whether **`can0` is on Physical BSI or Simulator**:
 
 ```bash
-# 1. Check / auto-connect ADB (non-destructive, does not restart app)
-adb devices | grep -q "192.168.1.33:9876.*device" || adb connect 192.168.1.33:9876
-adb devices
+# 1. Detect any already-connected ADB device first (HU DHCP IP may vary, e.g. .33 or .43)
+ADB_DEV=$(adb devices | awk 'NR>1 && $2=="device" {print $1; exit}')
+[ -z "$ADB_DEV" ] && adb connect 192.168.1.33:9876 && ADB_DEV=$(adb devices | awk 'NR>1 && $2=="device" {print $1; exit}')
+echo "ADB_DEV=${ADB_DEV:-OFFLINE}"
 
 # 2. Check can0 interface state
 ip link show can0
@@ -58,7 +59,7 @@ timeout 1.5s candump -tz can0 -n 20
 ```
 
 ### Connection Failure Stop-and-Ask Rules
-1. **ADB Offline / Unreachable:** If `adb devices` does not list `192.168.1.33:9876	device` after one `adb connect 192.168.1.33:9876`, **STOP immediately and ask the user to connect/enable ADB on the Head Unit**. Never scan IPs or loop.
+1. **ADB Offline / Unreachable:** If `ADB_DEV` is empty after checking `adb devices` and one `adb connect 192.168.1.33:9876`, **STOP immediately and ask the user to connect/enable ADB on the Head Unit**. Never scan IPs or loop.
 2. **`can0` Down / Missing:** If `ip link show can0` is `DOWN` or missing, try `../simulator/slcan.sh` (or `slcand -o -c -s4 /dev/ttyUSB0 can0 && ip link set up can0 txqueuelen 1000`). If `/dev/ttyUSB*` is absent or requires root (`sudo`), **STOP and ask the user** to bring up `can0`.
 3. **ST-Link Disconnected:** When authorized to flash, if OpenOCD fails with `Error: open failed` / `libusb_open failed`, **STOP and ask the user to check the ST-Link USB/SWD connection**.
 
@@ -132,6 +133,17 @@ When an unexpected popup, UI glitch, or periodic state update appears on the HU:
 > [!IMPORTANT]
 > **Do NOT search or decompile Android Smali (`../QF_Canbus_system`)** when the UART command ID and byte meanings are already defined in `canbox-core` specs and builders. Reserve smali audits strictly for completely unhandled or unknown vendor commands.
 
+### 4.5 Unresponsive / Dead NUC131 Crash Forensics (Capture Before Any Re-Flash)
+When the Canbox stops responding and ST-Link is connected, **always capture full crash evidence before asking to re-flash**:
+1. Start persistent OpenOCD (`openocd -f openocd_nuc131.cfg -d0 >/tmp/openocd.log 2>&1`) — attaches without resetting.
+2. Read live state via TCL port `6666`:
+   - `targets` (check if already `halted`), `mdw 0xE000EDF0 1` (`DHCSR`), `mdw 0xE000ED04 2` (`ICSR`: `VECTACTIVE=3` = HardFault), `mdw 0x50000000 4` (`PDID`/`RSTSRC`), `mdw 0x5000C000 4` (`FMC`).
+   - If `halted`, read `reg r0..pc/xPSR` (`PC=0xFFFFFFFE` = Cortex-M0 lockup) and stacked exception frame at `SP`.
+3. Preserve full memory to `/tmp/` for root-cause analysis:
+   - `dump_image /tmp/mcu_sram.bin 0x20000000 0x2000` (captures stack/IAP buffers, e.g. `0x20001F40..0x20001FDF`)
+   - `dump_image /tmp/mcu_app.bin 0x00002000 <len>` and compare 512 B pages against `.pio/build/raise_nuc131/program.bin` (detects partial/hybrid flash).
+   - `dump_image /tmp/mcu_bl.bin 0x00000000 <len>` to confirm bootloader integrity.
+
 ---
 
 ## 5. Flashing Canbox MCU & Deploying HU APK (ONLY After User Approval)
@@ -188,3 +200,4 @@ When an unexpected popup, UI glitch, or periodic state update appears on the HU:
 | `can0: No such device` | SLCAN unplugged or `slcand` exited | Run `../simulator/slcan.sh` or ask user to reconnect CAN adapter. |
 | `RD4 resets on CD spinup (5E0#20 1E)` | Bench 12V transient current drop | Expected bench power behavior; `canbox-core` absorbs `00 00 00 00` reboot frames. |
 | Telemetry missing in Simulator mode | Module disabled in `config.yml` or gated in `signal-db` | Check `candump can0,<id>:7FF`; verify `config.yml` and `required_modules` in `signal-db/*.yaml`. |
+| `PC=0xFFFFFFFE` / HardFault Lockup on boot | Partial/hybrid app flash (vector table vs code mismatch) | Dump SRAM + flash first (§4.5), then re-flash app at `0x2000`. Updated bootloader (`hiworld_iap_nuc131.c`) & `nuc131_flasher.py` defer `0x2000..0x2007` commit until EOF/final page so interrupted updates stay in `'U'` recovery mode. |

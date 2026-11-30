@@ -86,6 +86,11 @@ Embedded C99 CAN-to-UART bridge for **Peugeot 407 (PSA CAN2004 Comfort @ 125 kbp
 ## 3. Strict Engineering Boundaries
 
 * **Pure C99 & Zero Heap:** `-std=c99 -Wall -Wextra -Werror`. No `malloc`/`calloc`/`free` or blocking loops.
+* **NUC131 8 KB Physical SRAM Ceiling:** Commercial Raise/Hiworld NUC131 MCUs have **8 KB (`8,192 B`) SRAM** (`7,936 B` usable in `ldscripts/nuc131_app.ld` after `0x20000000..0x200000FF` IAP token reserve), despite PlatformIO's board manifest reporting `16 KB`. Always verify real `.data + .bss <= 6,400 B` via `arm-none-eabi-size .pio/build/raise_nuc131/program` (`>= 1.5 KB` stack headroom for nested `CAN0`/`UART02` ISRs), keep stack arrays `<= 128 B`, and guard `0x20000000` IAP token writes with `#if defined(PLATFORM_NUC131) && defined(APP_BASE_OFFSET)`.
+* **In-Car Comfort Bus & Battery-Sleep Safety:**
+  - Gate all periodic Virtual MDF CAN TX (`0x167`, `0x0DF`, `0x1ED`, `0x15B`, `0x525`, `0x3F6`) strictly on derived `state->ignition_state` (`VEHICLE_IGNITION_ON` / `VEHICLE_IGNITION_ACC`), never raw `ignition_on || radio.power_status != 0` (prevents Economy Mode / key-off `0x167` keep-awake deadlocks).
+  - Keep all 6 MDF IDs (`0x0DF, 0x15B, 0x167, 0x1ED, 0x3F6, 0x525`) registered in `s_psa_rules[]` so `can_router_is_id_allowed()` never drops physical-MDF frames before `psa_car_config_notify_mdf_seen()`.
+  - Lock `on_can_config_callback()` to `CAN_BAUD_125K` (never switch to active 500 kbps on a 125 kbps Comfort bus) and never transmit BSI-owned cyclic CAN IDs (such as `0x221`). *(Note: STM32 `hal_system_stm32.c` `IWDG` cannot pause during `__WFI()` and needs periodic wake-feed + `PA11` EXTI before permanent `+12V` car use.)*
 * **Lock-Free SPSC:** Power-of-two `ring_buffer_t` only; no mutexes/RTOS primitives in core.
 * **Safe Unpacking:** Verify `frame->dlc` before indexing `data[]`. Use `read_be16()`/`read_le16()` (PSA CAN is Big-Endian; guard against signed-byte casts and `0xFF`/`0xFFFF` sentinels).
 * **CAN2004 Ground Truth Only:** Zero unverified placeholders (radar is `0x0E1`; `0x260` is BSI profiles, not radar).
