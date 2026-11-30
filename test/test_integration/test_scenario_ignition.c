@@ -549,8 +549,9 @@ void test_scenario_zero_can_tx_when_ignition_and_radio_off(void) {
     }
 
     // -------------------------------------------------------------
-    // Phase 4: Economy Mode Triggered
+    // Phase 4: Economy Mode Triggered (even if RD4 0x165 was powered ON)
     // -------------------------------------------------------------
+    can_router_process_can(&f_rd4_on);
     const can_frame_t f_eco_on = {
         .id = 0x036, .dlc = 8,
         .data = { 0x0E, 0x00, 0x80, 0x0F, 0x02, 0x00, 0x00, 0xA0 }

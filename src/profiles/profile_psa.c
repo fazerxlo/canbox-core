@@ -330,6 +330,8 @@ static const profile_can_rule_t s_psa_rules[] = {
     { PSA_CAN_ID_CD_CHANGER,         psa_rd4_decode_frame },
     { PSA_CAN_ID_MDF_STATUS_0DF,     psa_decode_mdf_presence_profile },
     { PSA_CAN_ID_BSI_PERSO_REQ_15B,  psa_decode_mdf_presence_profile },
+    { PSA_CAN_ID_MDF_TRIP_CMD_167,   psa_decode_mdf_presence_profile },
+    { PSA_CAN_ID_MDF_CLIM_REQ_1ED,   psa_decode_mdf_presence_profile },
     { PSA_CAN_ID_MDF_TRIP_3F6,       psa_decode_mdf_presence_profile },
     { PSA_CAN_ID_MDF_DIAG_525,       psa_decode_mdf_presence_profile },
 };

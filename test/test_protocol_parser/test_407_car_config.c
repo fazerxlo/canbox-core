@@ -231,12 +231,10 @@ void test_peugeot_407_car_config_extended_settings_downlink(void) {
     TEST_ASSERT_EQUAL_HEX32(0x15B, sent.id);
     TEST_ASSERT_TRUE((sent.data[2] & 0x80) != 0);
 
-    /* TPMS Calibration Pulse (0x7D setting 0x03) */
+    /* TPMS Calibration (0x7D setting 0x03): safe no-op on 407 direct TPMS (must NOT collide on BSI 0x221) */
     hal_can_native_clear_sent_frame();
     TEST_ASSERT_EQUAL_INT(HAL_STATUS_OK, psa_car_config_apply_downlink(0x7D, 0x03, 0x01));
-    TEST_ASSERT_TRUE(hal_can_native_get_last_sent_frame(&sent));
-    TEST_ASSERT_EQUAL_HEX32(0x221, sent.id);
-    TEST_ASSERT_EQUAL_UINT8(0x10, sent.data[3]);
+    TEST_ASSERT_FALSE(hal_can_native_get_last_sent_frame(&sent));
 
     /* Driver Profile Select (0x7D setting 0x0B, profile 2) */
     hal_can_native_clear_sent_frame();

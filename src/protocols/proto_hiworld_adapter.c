@@ -193,13 +193,10 @@ hiworld_connection_ctx_t *proto_hiworld_get_connection_ctx(void) {
 
 static void on_can_config_callback(uint8_t car_model_id, uint32_t baud_rate) {
     (void)car_model_id;
-    can_baudrate_t baud = CAN_BAUD_125K;
-    if (baud_rate == 500000) {
-        baud = CAN_BAUD_500K;
-    } else if (baud_rate == 250000) {
-        baud = CAN_BAUD_250K;
-    }
-    hal_can_init(baud);
+    (void)baud_rate;
+    /* Lock CAN controller to 125 kbps for PSA CAN2004 Comfort bus safety so a
+     * misconfigured 500 kbps Head Unit profile can never emit active error frames. */
+    hal_can_init(CAN_BAUD_125K);
 }
 
 static void on_hiworld_packet_received(const hiworld_packet_t *packet) {
@@ -304,7 +301,7 @@ static void on_hiworld_packet_received(const hiworld_packet_t *packet) {
             if (packet->cmd == HIWORLD_CMD_TUNER_SET && packet->payload_len >= 4) {
                 uint8_t preset = packet->payload[3];
                 if (preset >= 1 && preset <= 6) {
-                    psa_source_arbiter_handle_f1_cmd(0x04, preset);
+                    psa_source_arbiter_handle_f1_cmd(0x07, preset);
                 }
             } else if (packet->cmd == HIWORLD_CMD_CD_SET && packet->payload_len >= 1) {
                 uint8_t action = packet->payload[0];
@@ -325,7 +322,9 @@ static void on_hiworld_packet_received(const hiworld_packet_t *packet) {
             if (packet->payload[0] == 0x03 && packet->payload[1] == 0x02) {
                 const vehicle_state_t *st = can_router_get_state();
                 if (st && st->media.cd_text.valid &&
-                    (st->media.radio.source_mode == 0x20 || st->media.radio.source_mode == 0x30)) {
+                    (st->media.radio.source_mode == 0x20 ||
+                     st->media.radio.source_mode == 0x30 ||
+                     st->media.radio.source_mode == 0x31)) {
                     hu_protocol_send_cd_text(&st->media.cd_text);
                 }
             }
@@ -344,11 +343,16 @@ static void on_hiworld_packet_received(const hiworld_packet_t *packet) {
             can_router_set_car_config(packet->cmd, setting_id, val);
         }
     } else if (packet->cmd == HIWORLD_CMD_UPGRADE_TRIGGER) {
-        /* Head Unit requested firmware update (e.g. 5A A5 03 E0 00 00 E2) */
-        /* Write persistent magic token to reserved SRAM */
-        *(volatile uint32_t *)0x20000000 = 0x55AA55AA;
-        /* Reboot into bootloader */
-        hal_system_reboot();
+        /* Head Unit / flasher requested firmware update (5A A5 02 E0 00 00 E1 or 5A A5 03 E0 00 00 00 E2) */
+        if ((packet->payload_len == 2 || packet->payload_len == 3) &&
+            packet->payload[0] == 0x00 && packet->payload[1] == 0x00) {
+#if defined(PLATFORM_NUC131) && defined(APP_BASE_OFFSET)
+            /* Write persistent magic token to reserved SRAM (0x20000000..0x200000FF) */
+            *(volatile uint32_t *)0x20000000 = 0x55AA55AAUL;
+            /* Reboot into bootloader */
+            hal_system_reboot();
+#endif
+        }
     } else if (packet->cmd == HIWORLD_CMD_SNIFFER_CONTROL) { /* 0xD0 */
         uint8_t mode = (packet->payload_len >= 1) ? packet->payload[0] : 0x01;
         uint8_t duration_s = (packet->payload_len >= 2) ? packet->payload[1] : SNIFFER_MAX_DURATION_S;

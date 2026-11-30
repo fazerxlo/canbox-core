@@ -10,7 +10,7 @@
 extern "C" {
 #endif
 
-#define SNIFFER_MAX_IDS             128
+#define SNIFFER_MAX_IDS             64
 #define SNIFFER_EVENT_QUEUE_SIZE    32
 #define SNIFFER_MAX_BATCH_PAYLOAD   52
 #define SNIFFER_MAX_DURATION_S      30

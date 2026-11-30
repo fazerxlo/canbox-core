@@ -226,7 +226,7 @@ When the user taps an option on Android, the headunit sends a serial command to 
 |:---|:---:|:---:|:---:|:---|:---|:---|
 | **Boot Permanent Locking** | `0x7D` | `0x01` | `1` | `0` = Off, `1` = Boot Permanently Locked | `0x15B` Byte 1 Bit 5 (`0x20`) | `data[1] = (data[1] & ~0x20) \| (val ? 0x20 : 0x00)` |
 | **Directional Headlights** | `0x7D` | `0x02` | `2` | `0` = Off, `1` = Adaptive Xenon On | `0x15B` Byte 2 Bit 7 (`0x80`) | `data[2] = (data[2] & ~0x80) \| (val ? 0x80 : 0x00)` |
-| **TPMS Re-Learn Trigger** | `0x7D` | `0x03` | `3` | `1` = Pulse Trigger | `0x221` (Demands EMF) | Injects one-shot `0x221` with Byte 3 = `0x10` |
+| **TPMS Re-Learn Trigger** | `0x7D` | `0x03` | `3` | `1` = Pulse Trigger | *(N/A on 407 Direct TPMS)* | Safe ACK no-op (never injects BSI-owned `0x221`) |
 | **Driver Profile Select** | `0x7D` | `0x0B` | `11` | `0` = Profile 1, `1` = Profile 2, `2` = Profile 3 | `0x15B` (`MSG_BSI_PERSO_REQ`) | Injects `0x15B#0[prof]...` (`prof` = `(val & 0x03) + 1`) |
 | **Backlight Dimmer** | `0x7D` | `0x0E` | `14` | `0 \dots 15` | `0x036` (Dimmer Level) | Update cluster dimmer state |
 | **Auto Light (Auto Headlights)** | `0x7D` | `0x17` | `23` | `0` = Off, `1` = On | `0x15B` Byte 2 Bit 4 (`0x10`) | `data[2] = (data[2] & ~0x10) \| (val ? 0x10 : 0x00)` |

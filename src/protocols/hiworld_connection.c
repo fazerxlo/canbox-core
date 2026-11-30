@@ -40,12 +40,14 @@ size_t hiworld_conn_build_frame(uint8_t cmd_id, const uint8_t *payload, uint8_t 
     return (size_t)(len + 5);
 }
 
+#define HIWORLD_CONN_MAX_TX_FRAME 72
+
 static void send_hiworld_frame(hiworld_connection_ctx_t *ctx, uint8_t cmd_id, const uint8_t *payload, uint8_t len) {
     if (!ctx || !ctx->uart_tx) {
         return;
     }
 
-    uint8_t tx[HIWORLD_RX_BUF_SIZE];
+    uint8_t tx[HIWORLD_CONN_MAX_TX_FRAME];
     size_t total = hiworld_conn_build_frame(cmd_id, payload, len, tx, sizeof(tx));
     if (total > 0) {
         ctx->uart_tx(tx, total);

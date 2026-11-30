@@ -19,7 +19,8 @@ int main(void) {
     while (1) {
         bool activity = false;
         can_frame_t rx_can_frame;
-        if (hal_can_receive(&rx_can_frame) == HAL_STATUS_OK) {
+        uint8_t can_budget = 8;
+        while (can_budget-- > 0 && hal_can_receive(&rx_can_frame) == HAL_STATUS_OK) {
             can_router_process_can(&rx_can_frame);
             activity = true;
         }

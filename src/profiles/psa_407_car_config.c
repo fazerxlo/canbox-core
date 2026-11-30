@@ -117,12 +117,13 @@ uint8_t psa_clim_get_1ed_state(void) {
 }
 
 void psa_car_config_notify_mdf_seen(void) {
-    s_last_mdf_seen_ms = hal_get_tick_ms();
+    uint32_t now = hal_get_tick_ms();
+    s_last_mdf_seen_ms = (now == UINT32_MAX) ? UINT32_MAX : (now + 1U);
 }
 
 bool psa_car_config_is_mdf_present(void) {
-    if (s_last_mdf_seen_ms == 0) return false;
-    return (hal_get_tick_ms() - s_last_mdf_seen_ms) < 3000;
+    if (s_last_mdf_seen_ms == 0U) return false;
+    return (uint32_t)(hal_get_tick_ms() - (s_last_mdf_seen_ms - 1U)) < 3000U;
 }
 
 bool psa_car_config_is_cached_valid(void) {
@@ -340,11 +341,9 @@ hal_status_t psa_car_config_apply_downlink(uint8_t cmd_id, uint8_t setting_id, u
             s_downlink_pending_ticks = PSA_DOWNLINK_PENDING_TICKS;
             return hal_can_send(&frame);
         }
-        else if (setting_id == 0x03) { /* TPMS Calibration Pulse */
-            frame.id = 0x221;
-            frame.dlc = 8;
-            frame.data[3] = 0x10;
-            return hal_can_send(&frame);
+        else if (setting_id == 0x03) { /* TPMS Calibration (no-op on 407 direct TPMS; never inject BSI-owned 0x221) */
+            (void)val;
+            return HAL_STATUS_OK;
         }
         else if (setting_id == 0x0B) { /* Driver Profile Select */
             frame.id  = PSA_CAN_ID_BSI_PERSO_REQ_15B;
@@ -496,7 +495,8 @@ void psa_car_config_periodic_100ms(void) {
     }
 
     const vehicle_state_t *st = can_router_get_state();
-    if (st == NULL || (!st->ignition_on && st->media.radio.power_status == 0)) {
+    if (st == NULL || (st->ignition_state != VEHICLE_IGNITION_ON &&
+                       st->ignition_state != VEHICLE_IGNITION_ACC)) {
         s_periodic_500ms_ticks  = 0;
         s_periodic_1000ms_ticks = 0;
         return;
