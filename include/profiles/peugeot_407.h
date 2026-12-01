@@ -30,7 +30,7 @@ extern "C" {
 #define PSA_CAN_ID_ETAT_AUTORADIO   0x165
 #define PSA_CAN_ID_CONSOLE_3E5      0x3E5
 #define PSA_CAN_ID_ALERTS_INDICATORS 0x168
-#define PSA_CAN_ID_JBL_AMPLIFIER    0x1A0
+#define PSA_CAN_ID_CDC_MODES_1A0    0x1A0  /* Blaupunkt 7-ID CDC mode status (DLC 2, e.g. 92 00 @ 500 ms) */
 #define PSA_CAN_ID_ALERT_MESSAGE    0x1A1
 #define PSA_CAN_ID_TRIP1            0x1A5
 #define PSA_CAN_ID_RD4_VOLUME       0x1A5
@@ -294,8 +294,6 @@ typedef struct {
     uint8_t speed_vol_comp; /* Bits 3..0: 0..3 */
     uint8_t master_volume;  /* 0..30 */
 } jbl_amplifier_state_t;
-
-void psa_decode_amplifier_0x1a0(const uint8_t *data, uint8_t dlc, jbl_amplifier_state_t *amp);
 
 /* --------------------------------------------------------------------------
  * 1.7b RD4 Radio Volume & Audio Settings (DSP)

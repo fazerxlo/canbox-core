@@ -14,26 +14,30 @@ bool hal_can_native_get_last_sent_frame(can_frame_t *out_frame);
 void hal_can_native_clear_sent_frame(void);
 
 /* --------------------------------------------------------------------------
- * 1.7 OEM JBL Sound Amplifier Tests
+ * 1.7 Raise Amplifier UART Builder Test (CAN 0x1A0 is CDC, see C-011)
  * -------------------------------------------------------------------------- */
 void test_peugeot_407_jbl_amplifier(void) {
-    // Bass=9 (+2), Treble=7 (0), Bal=7, Fader=6, EQ=1 (Pop), Loudness=1 (0x10), SpeedComp=2, Vol=18
-    const uint8_t can_1a0[] = { 0x00, 0x09, 0x07, 0x07, 0x06, 0x01, 0x12, 0x12 };
-    jbl_amplifier_state_t amp;
-    psa_decode_amplifier_0x1a0(can_1a0, sizeof(can_1a0), &amp);
-
-    TEST_ASSERT_EQUAL_UINT8(9, amp.bass);
-    TEST_ASSERT_EQUAL_UINT8(7, amp.treble);
-    TEST_ASSERT_EQUAL_UINT8(7, amp.balance);
-    TEST_ASSERT_EQUAL_UINT8(6, amp.fader);
-    TEST_ASSERT_EQUAL_UINT8(1, amp.eq_preset);
-    TEST_ASSERT_TRUE(amp.loudness);
-    TEST_ASSERT_EQUAL_UINT8(2, amp.speed_vol_comp);
-    TEST_ASSERT_EQUAL_UINT8(18, amp.master_volume);
+    jbl_amplifier_state_t amp = {
+        .bass           = 9,
+        .treble         = 7,
+        .balance        = 7,
+        .fader          = 6,
+        .eq_preset      = 1,
+        .loudness       = true,
+        .speed_vol_comp = 2,
+        .master_volume  = 18,
+    };
 
     uint8_t out[16];
     size_t len = build_raise_amplifier(&amp, out, sizeof(out));
     TEST_ASSERT_EQUAL_UINT32(12, len);
+    TEST_ASSERT_EQUAL_UINT8(0x09, out[4]);
+    TEST_ASSERT_EQUAL_UINT8(0x07, out[5]);
+    TEST_ASSERT_EQUAL_UINT8(0x07, out[6]);
+    TEST_ASSERT_EQUAL_UINT8(0x06, out[7]);
+    TEST_ASSERT_EQUAL_UINT8(0x01, out[8]);
+    TEST_ASSERT_EQUAL_UINT8(0x12, out[9]);
+    TEST_ASSERT_EQUAL_UINT8(0x12, out[10]);
 }
 
 /* --------------------------------------------------------------------------

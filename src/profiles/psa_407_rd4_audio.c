@@ -22,24 +22,9 @@ static void psa_rd4_send_isotp_fc(uint32_t fc_can_id) {
 }
 
 /* --------------------------------------------------------------------------
- * 1.7 OEM JBL Sound Amplifier (DSP)
- * -------------------------------------------------------------------------- */
-void psa_decode_amplifier_0x1a0(const uint8_t *data, uint8_t dlc, jbl_amplifier_state_t *amp) {
-    if (!data || !amp || dlc < 8) return;
-    memset(amp, 0, sizeof(*amp));
-
-    amp->bass           = data[1] & 0x0F;
-    amp->treble         = data[2] & 0x0F;
-    amp->balance        = data[3] & 0x0F;
-    amp->fader          = data[4] & 0x0F;
-    amp->eq_preset      = data[5] & 0x07;
-    amp->loudness       = (data[6] & 0x10) != 0;
-    amp->speed_vol_comp = data[6] & 0x0F;
-    amp->master_volume  = data[7] & 0x1F;
-}
-
-/* --------------------------------------------------------------------------
- * 1.7b RD4 Radio Volume & Audio Settings (DSP)
+ * 1.7 RD4 Radio Volume & Audio Settings (DSP)
+ * Note: CAN 0x1A0 is Blaupunkt 7-ID CDC mode status (DLC 2, e.g. 92 00),
+ * not a JBL amplifier frame (C-011). Audio/DSP uses 0x1A5 (1B) and 0x1E5 (7B).
  * -------------------------------------------------------------------------- */
 static inline uint8_t rd4_clamp18(int val) {
     if (val < 0) return 0;
