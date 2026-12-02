@@ -85,6 +85,7 @@ void test_integration_hiworld_source_switch_suppression(void);
 void test_integration_hiworld_multi_hop_source_switch(void);
 void test_integration_hiworld_cmd_0xad_03_03_and_02_01_switch_to_line_in_1(void);
 void test_integration_hiworld_cmd_0x24_full_state_push(void);
+void test_integration_hiworld_0x31_always_12_bytes_after_0x98_cd_text_burst(void);
 void test_integration_hiworld_cmd_0x6a_query_handler(void);
 void test_integration_hiworld_injection_gate(void);
 void test_integration_hiworld_downlink_trip_reset_20_frame_burst(void);
@@ -146,6 +147,7 @@ int main(void) {
     RUN_TEST(test_integration_hiworld_multi_hop_source_switch);
     RUN_TEST(test_integration_hiworld_cmd_0xad_03_03_and_02_01_switch_to_line_in_1);
     RUN_TEST(test_integration_hiworld_cmd_0x24_full_state_push);
+    RUN_TEST(test_integration_hiworld_0x31_always_12_bytes_after_0x98_cd_text_burst);
     RUN_TEST(test_integration_hiworld_cmd_0x6a_query_handler);
     RUN_TEST(test_integration_hiworld_injection_gate);
     RUN_TEST(test_integration_hiworld_downlink_trip_reset_20_frame_burst);

@@ -2,6 +2,7 @@
 #include "test_integration_common.h"
 #include "core/vehicle_profile.h"
 #include "protocols/proto_hiworld.h"
+#include "protocols/hu_protocol.h"
 #include "protocols/hiworld_connection.h"
 #include "hal/hal_gpio.h"
 
@@ -806,4 +807,93 @@ void test_integration_hiworld_cmd_0x24_full_state_push(void) {
     }
     TEST_ASSERT_TRUE_MESSAGE(found_0x84, "Expected Cmd 0x84 (radio state) pushed upon Cmd 0x24 reception");
 }
+
+void test_integration_hiworld_0x31_always_12_bytes_after_0x98_cd_text_burst(void) {
+    hu_protocol_set_active(HU_PROTOCOL_HIWORLD);
+    vehicle_profile_set_active(VEHICLE_PROFILE_PSA_2004);
+    can_router_rebuild_filter();
+
+    uint8_t rx_buf[512];
+    while (read_uart_output(rx_buf, sizeof(rx_buf)) > 0) {}
+
+    /* 1. Establish ignition ON + Climate state (0x1E3) + CD active (0x165) */
+    can_frame_t f_0f6 = { .id = 0x0F6, .dlc = 8, .data = { 0x8E, 0x4B, 0x27, 0x93, 0x63, 0x68, 0x68, 0x20 } };
+    can_router_process_can(&f_0f6);
+
+    can_frame_t f_1e3 = { .id = 0x1E3, .dlc = 7, .data = { 0x08, 0x00, 0x00, 0x2A, 0x2A, 0x00, 0x00 } };
+    can_router_process_can(&f_1e3);
+
+    can_frame_t f_165 = { .id = 0x165, .dlc = 4, .data = { 0xC8, 0xC0, 0x20, 0x00 } };
+    can_router_process_can(&f_165);
+
+    /* Drain initial emissions */
+    while (read_uart_output(rx_buf, sizeof(rx_buf)) > 0) {}
+
+    /* 2. Emit 37-byte 0x98 CD-Text burst matching real car log:
+     *    Artist: "P.T. Adamczyk" (13B) + Title: "The Voice In My Head" (20B) -> 4+13+20 = 37B */
+    vehicle_cd_text_t cd_text;
+    memset(&cd_text, 0, sizeof(cd_text));
+    cd_text.valid = true;
+    cd_text.track_num = 1;
+    cd_text.seeking = false;
+    memcpy(cd_text.artist, "P.T. Adamczyk", 13);
+    cd_text.artist_len = 13;
+    memcpy(cd_text.title, "The Voice In My Head", 20);
+    cd_text.title_len = 20;
+    hu_protocol_send_cd_text(&cd_text);
+
+    /* 3. Immediately follow with real-car 0x1D0 frame (08 00 00 00 00 0B 0B),
+     *    a rear-defrost toggle on 0x1D0 (48 ... -> triggers 0x31), and a 0x6A 0x31 query */
+    can_frame_t f_1d0_off = { .id = 0x1D0, .dlc = 7, .data = { 0x08, 0x00, 0x00, 0x00, 0x00, 0x0B, 0x0B } };
+    can_router_process_can(&f_1d0_off);
+
+    can_frame_t f_1d0_on = { .id = 0x1D0, .dlc = 7, .data = { 0x48, 0x00, 0x00, 0x00, 0x00, 0x0B, 0x0B } };
+    can_router_process_can(&f_1d0_on);
+
+    const uint8_t q_clim[] = { 0x5A, 0xA5, 0x01, 0x6A, 0x31, 0x9B };
+    for (size_t i = 0; i < sizeof(q_clim); i++) {
+        can_router_process_uart_byte(q_clim[i]);
+    }
+
+    size_t rx_len = read_uart_output(rx_buf, sizeof(rx_buf));
+    TEST_ASSERT_GREATER_THAN(0, rx_len);
+
+    /* 4. Parse every Hiworld frame in the UART stream and assert:
+     *    - 37-byte 0x98 CD-Text frame was emitted
+     *    - At least 2 valid 12-byte 0x31 frames were emitted (from 0x1D0 change + 0x6A query)
+     *    - Zero malformed / 0-length 0x31 frames exist */
+    bool found_0x98_37b = false;
+    int count_0x31 = 0;
+    size_t idx = 0;
+    while (idx + 5 <= rx_len) {
+        if (rx_buf[idx] == 0x5A && rx_buf[idx + 1] == 0xA5) {
+            uint8_t plen = rx_buf[idx + 2];
+            uint8_t cmd  = rx_buf[idx + 3];
+            size_t flen  = (size_t)plen + 5u;
+            TEST_ASSERT_LESS_OR_EQUAL_UINT(rx_len, idx + flen);
+
+            uint8_t sum = (uint8_t)(plen + cmd);
+            for (uint8_t k = 0; k < plen; k++) {
+                sum = (uint8_t)(sum + rx_buf[idx + 4u + k]);
+            }
+            uint8_t exp_cs = (uint8_t)((sum - 1u) & 0xFFu);
+            TEST_ASSERT_EQUAL_HEX8(exp_cs, rx_buf[idx + 4u + plen]);
+
+            if (cmd == 0x98 && plen == 37) {
+                found_0x98_37b = true;
+            }
+            if (cmd == 0x31) {
+                TEST_ASSERT_EQUAL_UINT8_MESSAGE(12, plen, "Hiworld 0x31 Climate frame must always have 12-byte payload");
+                count_0x31++;
+            }
+            idx += flen;
+        } else {
+            idx++;
+        }
+    }
+
+    TEST_ASSERT_TRUE_MESSAGE(found_0x98_37b, "Expected 37-byte 0x98 CD-Text burst in UART TX");
+    TEST_ASSERT_GREATER_OR_EQUAL_INT_MESSAGE(2, count_0x31, "Expected 12-byte 0x31 Climate frames after 0x98 burst");
+}
+
 

@@ -129,6 +129,15 @@ size_t proto_hiworld_serialize(uint8_t cmd, const uint8_t *payload, uint8_t payl
         return 0;
     }
 
+    if (payload_len > 0 && payload == NULL) {
+        return 0;
+    }
+
+    /* Hiworld 0x31 (Climate / AC state) strictly requires a 12-byte payload */
+    if (cmd == HIWORLD_CMD_AIR_CON && payload_len != 12) {
+        return 0;
+    }
+
     size_t total_size = (size_t)(payload_len + 5); // Sync(2) + Len(1) + Cmd(1) + Data(N) + CS(1)
 
     if (max_out < total_size) {

@@ -442,3 +442,26 @@ void test_hiworld_downlink_gate_unlock_cmd_0x7d_25_01_parsing(void) {
     TEST_ASSERT_EQUAL_HEX8(0x25, s_last_packet.payload[0]);
     TEST_ASSERT_EQUAL_HEX8(0x01, s_last_packet.payload[1]);
 }
+
+void test_hiworld_serialize_rejects_zero_len_0x31_and_null_payload(void) {
+    uint8_t out[32];
+    uint8_t dummy[12] = { 0x4D, 0x08, 0x00, 0x03, 0x00, 0x00, 0x2A, 0x2A, 0x00, 0x00, 0x00, 0x68 };
+
+    /* 0-length and wrong-length 0x31 (Climate) frames must be rejected */
+    TEST_ASSERT_EQUAL_UINT(0, proto_hiworld_serialize(HIWORLD_CMD_AIR_CON, NULL, 0, out, sizeof(out)));
+    TEST_ASSERT_EQUAL_UINT(0, proto_hiworld_serialize(HIWORLD_CMD_AIR_CON, dummy, 0, out, sizeof(out)));
+    TEST_ASSERT_EQUAL_UINT(0, proto_hiworld_serialize(HIWORLD_CMD_AIR_CON, dummy, 5, out, sizeof(out)));
+    TEST_ASSERT_EQUAL_UINT(0, proto_hiworld_serialize(HIWORLD_CMD_AIR_CON, NULL, 12, out, sizeof(out)));
+
+    /* Non-zero length with NULL payload must be rejected for any command */
+    TEST_ASSERT_EQUAL_UINT(0, proto_hiworld_serialize(0x12, NULL, 10, out, sizeof(out)));
+
+    /* Valid 12-byte 0x31 frame must succeed with exact 17-byte wire framing */
+    size_t len = proto_hiworld_serialize(HIWORLD_CMD_AIR_CON, dummy, sizeof(dummy), out, sizeof(out));
+    TEST_ASSERT_EQUAL_UINT(17, len);
+    TEST_ASSERT_EQUAL_HEX8(0x5A, out[0]);
+    TEST_ASSERT_EQUAL_HEX8(0xA5, out[1]);
+    TEST_ASSERT_EQUAL_HEX8(0x0C, out[2]);
+    TEST_ASSERT_EQUAL_HEX8(0x31, out[3]);
+    TEST_ASSERT_EQUAL_HEX8(0x50, out[16]);
+}

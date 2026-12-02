@@ -396,6 +396,8 @@ int main(void) {
     RUN_TEST(test_hiworld_cmd_0x24_two_mode_handling);
     RUN_TEST(test_hiworld_query_cmd_0x6a_parsing);
     RUN_TEST(test_hiworld_downlink_gate_unlock_cmd_0x7d_25_01_parsing);
+    extern void test_hiworld_serialize_rejects_zero_len_0x31_and_null_payload(void);
+    RUN_TEST(test_hiworld_serialize_rejects_zero_len_0x31_and_null_payload);
 
     // CAN Sniffer Mode (30-second Reconstructable Delta Sniffer)
     extern void test_can_sniffer_0xd0_start_stop_and_ack(void);

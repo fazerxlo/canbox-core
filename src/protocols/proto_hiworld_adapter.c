@@ -556,6 +556,8 @@ static void hiworld_send_heartbeat(void) {
 }
 
 static void hiworld_send_climate(const vehicle_climate_t *climate) {
+    if (!climate) return;
+
     uint8_t payload[12] = {0};
     
     if (climate->power_on)         payload[0] |= 0x40;
@@ -588,7 +590,7 @@ static void hiworld_send_climate(const vehicle_climate_t *climate) {
     uint8_t tx_buf[20];
     size_t len = proto_hiworld_serialize(HIWORLD_CMD_CAR_AC_STATE, payload, sizeof(payload), 
                                          tx_buf, sizeof(tx_buf));
-    if (len > 0) {
+    if (len == 17) {
         hal_uart_write(tx_buf, len);
     }
 }
