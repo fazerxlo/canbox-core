@@ -136,7 +136,7 @@ Hardware bench captures (`mdf_trace.log`, `dump_mdf_stalk_trip.log`) and live BS
   - When no physical MDF is present on the bus (3000 ms timeout on `0x525`), OpenCanbox enters **Virtual MDF mode** and broadcasts the required display supervision frames:
     - `0x167` (`DLC 8`: `08 06 FF FF 7F FF 00 00` at **100 ms / 10 Hz** - MFD presence watchdog & active trip page supervisory frame; `B4..B5 = 0x7FFF` static unavailable sentinel)
     - `0x15B` (`DLC 8`: `07 00 00 00 00 00 00 00` cold-boot, then `01 <B1..B7>` at 500 ms - Profile 1 personalization supervisory demand)
-    - `0x0DF` (`DLC 3`: `10 00 50` at 500 ms - display status, required for Climate ECU `0x1ED` acceptance)
+    - `0x0DF` (`DLC 3`: `10 00 50` idle / `10 00 70` with B2 Bit 5 = `0x20` while RD4 `0x1E5` DSP menu is active, at 500 ms + immediate edge TX - display status required for Climate ECU `0x1ED` acceptance and RD4 ~7.2 s audio popup hold)
     - `0x1ED` (`DLC 1`: climate sync at 500 ms)
     - `0x525` (`DLC 8`: `05 00 01 00 00 00 00 00` at 1000 ms - presence / diagnostic heartbeat)
     - `0x3F6` (`DLC 7`: `00 00 <cnt> 00 00 C0 01` at 1000 ms - cluster trip supervision)

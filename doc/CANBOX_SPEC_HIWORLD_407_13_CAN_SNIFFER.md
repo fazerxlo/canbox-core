@@ -35,7 +35,7 @@
 When diagnosing PSA CAN bus communication or playing back raw `candump` / `dump_*.log` scenarios on test benches or in-vehicle, streaming raw 125 kbps CAN bus traffic directly over a 38,400 bps UART bridge would immediately overflow the MCU's internal 128-byte UART transmit buffer and drop frames.
 
 The **30-second Reconstructable CAN Delta Sniffer Mode** provides an on-demand protocol running inside `canbox-core` that:
-1. Tracks up to **128 unique CAN IDs** in a compact static state table without dynamic heap allocation.
+1. Tracks up to **80 unique CAN IDs** (`SNIFFER_MAX_IDS = 80`) in a compact static state table without dynamic heap allocation (fitting cleanly within the NUC131 8 KB SRAM ceiling).
 2. Emits compact binary records **only on initial discovery, payload transitions, DLC changes, or injected `CAN_TX` frames**.
 3. Accumulates repeat counters and estimates frame periods for periodic unchanged frames without transmitting them during steady state.
 4. Flushes an End-of-Capture summary batch upon session expiration so the entire 30-second full-rate CAN stream can be deterministically reconstructed offline.
@@ -137,7 +137,8 @@ During active sniffing (`can_sniffer_is_active() == true`):
 - **Reverse Gear (`0x11` bit / `GPIO_PIN_REVERSE_OUT`):** Completely suppressed (no camera switches).
 - **Telemetry & Powertrain (`0x1A`):** Suppressed.
 - **Alert Popups & Summary (`0x42`, `0xEA`):** Suppressed.
-- **Radio & CD Changer Media (`0x84`, `0x85`, `0x86`, `0x97`):** Suppressed.
+- **Radio & CD Changer Media (`0x84`, `0x85`, `0x86`, `0x97`, `0x98`):** Suppressed.
+- **Periodic `0x24` Keepalive Resync Bursts (`0xF0`, `0x71`, `0x72`, `0xC1`, `0x76`, `0x79`, `0x31`, `0x12`, `0x56`, `0x84`, `0x97`, `0x98`):** Suppressed while `can_sniffer_is_active()` is true; only the 6-byte `0xFF 24` ACK is returned so the HU link stays alive without injecting bulk bursts onto the 38,400 baud UART.
 
 ### 3.2 Hardware Illumination & Lighting GPIO Lock
 The physical `GPIO_PIN_ILL_OUT` trigger wire to the Head Unit is locked in its state and never toggled during sniffing, preventing screen backlights from flickering when log data containing lighting transitions is fed into the CAN controller.
@@ -152,19 +153,23 @@ The 3.0-second CAN silence inactivity sleep watchdog inside `can_router_periodic
 
 ## 4. NUC131 Hardware Constraints & UART Pacing
 
-The Nuvoton NUC131 microcontroller operates with a 128-byte hardware FIFO for UART TX at 38,400 baud (bandwidth $\approx 3.84\text{ bytes/ms}$).
+The Nuvoton NUC131 microcontroller transmits over blocking `UART0` (16-byte hardware TX FIFO) at 38,400 baud (wire ceiling $\approx 3,840\text{ B/s} = 38.4\text{ B / 10 ms}$).
 
-- A continuous burst of CAN frames could saturate the buffer in $<30\text{ ms}$.
-- By bounding each `0xD1` frame payload to $\le 52$ bytes (wire size $\le 57$ bytes) and flushing at most **once every 10 ms**, UART link utilization remains $\le 55\%$, completely preventing buffer overflow and blocking.
+- **Byte-Budgeted Pacing:** `can_sniffer_poll_10ms()` refills a token bucket by `SNIFFER_UART_BYTES_PER_10MS = 24` bytes per 10 ms tick (`2,400 B/s` $\approx 62.5\%$ of wire speed), capped at `SNIFFER_UART_BURST_CAP = 57` bytes (at most one $\le 57$-byte wire frame per tick, with guaranteed inter-frame idle gaps).
+- **Zero-Drop `INIT` & Priority Scheduling:** Every discovered CAN ID is tracked directly in `s_id_table` (`SNIFFER_MAX_IDS = 80`) with per-ID `INIT_SENT` and `DIRTY` flags. Unsent `INIT` entries drain at highest priority before `CAN_TX`/ISO-TP bursts and periodic deltas, guaranteeing constant baseline IDs (`0x036`, `0x128`, `0x3B6`, `0x1E3`, `0x217`) are never lost during `t=0` bursts.
+- **Per-ID Delta Throttling & ISO-TP Burst Preservation:** High-churn periodic IDs (e.g., `0x0B6` @ 50 ms, `0x10B`/`0x134`/`0x0E6` @ 90–100 ms) are coalesced in place and rate-limited to `SNIFFER_DEFAULT_MIN_DELTA_MS = 200 ms` (5 Hz max, configurable via `can_sniffer_set_min_delta_interval_ms()`), while quiet-then-burst ISO-TP messages (e.g., `0x0A4` CD-Text) bypass coalescing through a reserved event queue.
+- **Guaranteed Paced `SUMMARY` + `FINISHED` Flush:** At session stop/expiry, all tracked IDs in `s_id_table` are flushed in byte-budgeted `0x02` summary batches before emitting `0xFF` (`total_unique_ids`, `dropped_events`).
 
 ---
 
 ## 5. Offline Reconstruction & Reverse-Engineering Tooling
 
-The Python 3 tool `tools/reconstruct_sniffer_dump.py` accepts `.csniff` files or raw UART stream captures and produces two output files:
+The Python 3 tool `tools/reconstruct_sniffer_dump.py` accepts `.csniff` files or raw UART stream captures and produces two output files (plus an optional SavvyCAN/GVRET CSV with `--csv`):
 
 ```bash
 ./tools/reconstruct_sniffer_dump.py capture.csniff
+./tools/reconstruct_sniffer_dump.py capture.csniff --csv
+./tools/reconstruct_sniffer_dump.py capture.csniff --csv --replay-mode
 ```
 
 ### 5.1 Chronological Bit-Diff Report (`<file>_diff.txt`)
@@ -223,4 +228,7 @@ All verification vectors are covered under `test/test_protocol_parser/test_can_s
 | `test_can_sniffer_tx_logging_and_filter_bypass` | Confirms unmapped CAN IDs bypass router filters into sniffer, and `CAN_TX` frames carry bit 15 flag. |
 | `test_can_sniffer_pacing_and_summary_flush` | Enforces $\le 57$-byte wire packet pacing, summary batching, and `0xFF` completion packet. |
 | `test_can_sniffer_suppresses_hu_actions_locks_acc_and_lights` | Validates suppression of UI commands, ACC lock ON, and lighting GPIO hold during log playback. |
+| `test_can_sniffer_hard_30s_timeout_without_hu_stop` | Verifies hard 30s duration clamp and automatic summary/finished flush without HU stop command. |
+| `test_can_sniffer_53_id_bsi_burst_and_noisy_stress` | Full 53-ID BSI burst + noisy `0x0B6`/`0x10B`/`0x134`/`0x0E6` + 6-frame ISO-TP `0x0A4` + `0x24` keepalive stress test proving zero lost `INIT` IDs, bounded UART byte rate, and complete `SUMMARY`/`FINISHED` flush. |
+| `test_can_sniffer_over_64_ids_tracks_late_0x0a4` | Proves `SNIFFER_MAX_IDS = 80` tracks > 64 baseline IDs plus late-arriving `0x0A4` with zero drops. |
 

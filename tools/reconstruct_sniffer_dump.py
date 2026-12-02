@@ -6,6 +6,7 @@ Reads a compact .csniff binary capture file, raw Hiworld UART stream,
 or Android Head Unit CSV trace (# CANBOX_SNIFF_V1) and produces:
 1. <file>_diff.txt: Chronological reverse-engineering bit-diff report
 2. <file>_reconstructed.log: Deterministic full-rate standard dump_*.log file
+3. <file>_reconstructed.csv (optional, --csv): SavvyCAN/GVRET CSV (CAN frames only)
 """
 
 import argparse
@@ -37,6 +38,54 @@ DEFAULT_PSA_PERIODS = {
     0x336: 1000, 0x355: 100, 0x361: 500, 0x365: 500, 0x3A5: 500, 0x3A7: 500,
     0x3B6: 1000, 0x3E5: 500, 0x3F6: 1000, 0x49F: 500, 0x50C: 1000, 0x512: 1000,
     0x51D: 1000, 0x51F: 1000, 0x520: 1000, 0x525: 1000, 0x52D: 1000, 0x531: 1000,
+}
+
+# Bench replay exclusion sets (--replay-mode): avoid colliding with physical RD4 and canbox-core.
+# Shared BSI/COM2000 RX IDs (0x21F stalk, 0x221 trip instant) are preserved for RX frames;
+# any CAN_TX frame (is_tx=True) is also filtered in replay mode.
+REPLAY_EXCLUDED_RD4_IDS = {
+    0x0A4,  # RD4 ISO-TP CD-Text / RDS / radio text
+    0x125,  # RD4 FM station list (ISO-TP)
+    0x131,  # RD4 audio pre-wake / status
+    0x165,  # RD4 power & active source
+    0x1A5,  # RD4 volume
+    0x1E0,  # RD4 CD/MP3 player status
+    0x1E5,  # RD4 DSP / EQ / fader / balance
+    0x225,  # RD4 tuner frequency / band
+    0x265,  # RD4 tuner / audio aux status
+    0x2A0,  # RD4 audio status
+    0x2A5,  # RD4 RDS / station metadata
+    0x325,  # RD4 CD track count
+    0x365,  # RD4 CD / CDC status
+    0x3A5,  # RD4 CD track & elapsed time
+    0x3E5,  # RD4 front panel buttons (also injected by canbox-core)
+    0x520,  # RD4 NM keepalive
+}
+
+REPLAY_EXCLUDED_CANBOX_IDS = {
+    0x09F,  # Emulated MDF ISO-TP Flow Control (for RD4 CD-Text 0x0A4)
+    0x0DF,  # Emulated MDF menu / config control
+    0x11F,  # Emulated MDF ISO-TP Flow Control (for 0x125)
+    0x15B,  # BSI car configuration write (Virtual MDF)
+    0x167,  # MDF status / trip reset
+    0x1ED,  # HVAC downlink control
+    0x228,  # Connection / cruise downlink
+    0x39B,  # Alert journal query / clock downlink
+    0x3E5,  # RD4 panel key injection (shared with RD4)
+    0x3F6,  # Emulated MDF clock / keepalive
+    0x525,  # Emulated MDF NM keepalive
+}
+
+REPLAY_EXCLUDED_IDS = REPLAY_EXCLUDED_RD4_IDS | REPLAY_EXCLUDED_CANBOX_IDS
+
+# Essential Peugeot 407 BSI ACC/Ignition-ON frames (real bench golden trace baseline).
+# Used with --acc-on to synthesize frames missing from delta-sniffer captures (e.g. t=0 drops).
+ACC_ON_SYNTHETIC_FRAMES: Dict[int, Tuple[int, bytes]] = {
+    0x036: (100,  bytes.fromhex("0E00000F010000A0")),  # BSI phase_vie=+APC, eco=0, backlight
+    0x0F6: (100,  bytes.fromhex("88FFFFFFFFFFFF20")),  # BSI +APC ground truth (only if absent)
+    0x128: (200,  bytes.fromhex("91E000000080B001")),  # BSI / Combine telltales & status
+    0x217: (100,  bytes.fromhex("A100800000FFFFE0")),  # Instrument cluster keepalive
+    0x3B6: (1000, bytes.fromhex("364A52485248")),      # VIN Part 2 ("6JRHRH")
 }
 
 
@@ -313,8 +362,17 @@ def generate_bit_diff_report(cap: SniffCapture, output_path: str):
         f.write("End of sniffer capture report.\n")
 
 
-def generate_reconstructed_log(cap: SniffCapture, output_path: str):
-    expanded_frames: List[Tuple[float, str]] = []
+def expand_can_frames(
+    cap: SniffCapture,
+    replay_mode: bool = False,
+    acc_on: bool = False,
+) -> List[Tuple[int, int, int, bool, bytes]]:
+    """Expand delta-compressed CAN records into chronological (dt_ms, can_id, dlc, is_tx, data) tuples.
+    When replay_mode is True, excludes RD4 and canbox-core CAN IDs (and all CAN_TX frames)
+    so replayed traffic does not conflict with a physical bench RD4 or running canbox-core.
+    When acc_on is True, synthesizes missing essential BSI ACC/Ignition-ON frames (0x036, etc.).
+    """
+    expanded: List[Tuple[int, int, int, bool, bytes]] = []
     last_seen_state: Dict[int, Dict[str, Any]] = {}
 
     max_dt_ms = 0
@@ -341,18 +399,12 @@ def generate_reconstructed_log(cap: SniffCapture, output_path: str):
                 rep_dt = prev_dt + r * period_ms
                 if rec.subtype == SUBTYPE_LIVE and rep_dt >= dt_ms:
                     rep_dt = prev_dt + ((dt_ms - prev_dt - 1) * r) // (count + 1)
-                ts = rep_dt / 1000.0
-                tag = "[CAN_TX]" if prev['is_tx'] else "[CAN]"
-                d_hex = prev['data'].hex().upper()
-                expanded_frames.append((ts, f"{ts:10.3f} {tag} ID:{cid:03X} DLC:{prev['dlc']} DATA:{d_hex}"))
+                expanded.append((rep_dt, cid, prev['dlc'], prev['is_tx'], prev['data']))
 
         # 2. Add current event frame
         if rec.subtype == SUBTYPE_LIVE:
-            ts = dt_ms / 1000.0
-            tag = "[CAN_TX]" if rec.is_tx else "[CAN]"
-            d_hex = rec.data.hex().upper()
-            expanded_frames.append((ts, f"{ts:10.3f} {tag} ID:{cid:03X} DLC:{rec.dlc} DATA:{d_hex}"))
-            
+            expanded.append((dt_ms, cid, rec.dlc, rec.is_tx, rec.data))
+
             eff_period = rec.period_10ms * 10 if rec.period_10ms > 0 else DEFAULT_PSA_PERIODS.get(cid, 500)
             last_seen_state[cid] = {
                 'dt_ms': dt_ms,
@@ -380,12 +432,43 @@ def generate_reconstructed_log(cap: SniffCapture, output_path: str):
             repeats = rem // p_ms
             for r in range(1, repeats + 1):
                 rep_dt = prev_dt + r * p_ms
-                ts = rep_dt / 1000.0
-                tag = "[CAN_TX]" if prev['is_tx'] else "[CAN]"
-                d_hex = prev['data'].hex().upper()
-                expanded_frames.append((ts, f"{ts:10.3f} {tag} ID:{cid:03X} DLC:{prev['dlc']} DATA:{d_hex}"))
+                expanded.append((rep_dt, cid, prev['dlc'], prev['is_tx'], prev['data']))
 
-    # 4. Include UART packets
+    if replay_mode:
+        expanded = [
+            f for f in expanded
+            if not f[3] and f[1] not in REPLAY_EXCLUDED_IDS
+        ]
+
+    if acc_on:
+        present_ids = {f[1] for f in expanded}
+        for idx, (cid, (period_ms, payload)) in enumerate(ACC_ON_SYNTHETIC_FRAMES.items()):
+            if cid in present_ids:
+                continue
+            dt_ms = idx * 2
+            while dt_ms <= max_dt_ms:
+                expanded.append((dt_ms, cid, len(payload), False, payload))
+                dt_ms += period_ms
+
+    expanded.sort(key=lambda item: item[0])
+    return expanded
+
+
+def generate_reconstructed_log(
+    cap: SniffCapture,
+    output_path: str,
+    replay_mode: bool = False,
+    acc_on: bool = False,
+):
+    expanded_frames: List[Tuple[float, str]] = []
+
+    for dt_ms, cid, dlc, is_tx, data in expand_can_frames(cap, replay_mode=replay_mode, acc_on=acc_on):
+        ts = dt_ms / 1000.0
+        tag = "[CAN_TX]" if is_tx else "[CAN]"
+        d_hex = data.hex().upper()
+        expanded_frames.append((ts, f"{ts:10.3f} {tag} ID:{cid:03X} DLC:{dlc} DATA:{d_hex}"))
+
+    # Include UART packets
     for ts, tag, raw_hex in cap.uart_packets:
         expanded_frames.append((ts, f"{ts:10.3f} {tag} {raw_hex}"))
 
@@ -398,10 +481,41 @@ def generate_reconstructed_log(cap: SniffCapture, output_path: str):
             f.write(line + "\n")
 
 
+def generate_csv_log(
+    cap: SniffCapture,
+    output_path: str,
+    replay_mode: bool = False,
+    acc_on: bool = False,
+):
+    """Write expanded CAN-only frames in SavvyCAN/GVRET CSV format (Time Stamp in us, D1..D8)."""
+    can_frames = expand_can_frames(cap, replay_mode=replay_mode, acc_on=acc_on)
+
+    os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
+    with open(output_path, "w", encoding="utf-8", newline="\n") as f:
+        f.write("Time Stamp,ID,Extended,Dir,Bus,LEN,D1,D2,D3,D4,D5,D6,D7,D8\n")
+        for dt_ms, cid, dlc, is_tx, data in can_frames:
+            ts_us = dt_ms * 1000
+            ext_str = "true" if cid > 0x7FF else "false"
+            dir_str = "Tx" if is_tx else "Rx"
+            d_cols = ",".join(f"{data[i]:02X}" if i < len(data) else "00" for i in range(8))
+            f.write(f"{ts_us},{cid:08X},{ext_str},{dir_str},0,{dlc},{d_cols},\n")
+
+
 def main():
     parser = argparse.ArgumentParser(description="Reconstruct full-rate CAN log and bit-diff report from .csniff binary or CSV trace.")
     parser.add_argument("input_file", help="Path to input .csniff or binary capture file")
     parser.add_argument("-o", "--output-dir", default=None, help="Output directory (default: same directory as input file)")
+    parser.add_argument("--csv", action="store_true", help="Also generate SavvyCAN/GVRET CSV (<base>_reconstructed.csv, CAN frames only)")
+    parser.add_argument(
+        "--replay-mode",
+        action="store_true",
+        help="Filter out RD4 and canbox-core CAN IDs (and CAN_TX frames) from reconstructed outputs to avoid bench conflicts",
+    )
+    parser.add_argument(
+        "--acc-on",
+        action="store_true",
+        help="Inject missing essential Peugeot 407 BSI ACC/Ignition-ON frames (0x036, 0x0F6, 0x128, 0x217, 0x3B6) into reconstructed outputs",
+    )
     args = parser.parse_args()
 
     input_path = args.input_file
@@ -414,6 +528,7 @@ def main():
     base_name = os.path.splitext(os.path.basename(input_path))[0]
     diff_path = os.path.join(out_dir, f"{base_name}_diff.txt")
     recon_path = os.path.join(out_dir, f"{base_name}_reconstructed.log")
+    csv_path = os.path.join(out_dir, f"{base_name}_reconstructed.csv")
 
     with open(input_path, "rb") as f:
         raw_bytes = f.read()
@@ -421,12 +536,22 @@ def main():
     capture = parse_csniff_bytes(raw_bytes)
     print(f"Parsed {len(capture.records)} sniffer records and {len(capture.uart_packets)} UART packets from '{input_path}'.")
     print(f"Unique IDs reported: {capture.total_unique_ids}, Dropped: {capture.dropped_events}")
+    if args.replay_mode:
+        print(f"Replay mode enabled: filtering {len(REPLAY_EXCLUDED_IDS)} RD4/canbox-core CAN IDs and all CAN_TX frames.")
+    if args.acc_on:
+        present = {r.can_id for r in capture.records if not (args.replay_mode and (r.is_tx or r.can_id in REPLAY_EXCLUDED_IDS))}
+        injected = [f"0x{cid:03X}" for cid in ACC_ON_SYNTHETIC_FRAMES if cid not in present]
+        print(f"ACC-ON mode enabled: injecting missing BSI frames: {', '.join(injected) if injected else 'none (all present)'}.")
 
     generate_bit_diff_report(capture, diff_path)
     print(f"Generated bit-diff report: {diff_path}")
 
-    generate_reconstructed_log(capture, recon_path)
+    generate_reconstructed_log(capture, recon_path, replay_mode=args.replay_mode, acc_on=args.acc_on)
     print(f"Generated reconstructed log: {recon_path}")
+
+    if args.csv:
+        generate_csv_log(capture, csv_path, replay_mode=args.replay_mode, acc_on=args.acc_on)
+        print(f"Generated SavvyCAN CSV log: {csv_path}")
 
 
 if __name__ == "__main__":

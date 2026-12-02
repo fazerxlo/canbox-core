@@ -175,6 +175,7 @@ void test_peugeot_407_car_config_fmh_0x7b_0x06_all_values_roundtrip(void);
 void test_peugeot_407_car_config_ambiance_b3_7_no_fmh_clobber(void);
 void test_peugeot_407_car_config_door_boot_b1_roundtrip(void);
 void test_peugeot_407_car_config_mdf_and_inhibit_guards(void);
+void test_peugeot_407_virtual_mdf_0x0df_audio_menu_ack(void);
 
 // Hiworld protocol test declarations
 void test_hiworld_serialize_valid_packet(void);
@@ -375,6 +376,7 @@ int main(void) {
     RUN_TEST(test_peugeot_407_car_config_ambiance_b3_7_no_fmh_clobber);
     RUN_TEST(test_peugeot_407_car_config_door_boot_b1_roundtrip);
     RUN_TEST(test_peugeot_407_car_config_mdf_and_inhibit_guards);
+    RUN_TEST(test_peugeot_407_virtual_mdf_0x0df_audio_menu_ack);
 
     // Hiworld Protocol Unit Tests
     RUN_TEST(test_hiworld_serialize_valid_packet);
@@ -400,12 +402,16 @@ int main(void) {
     extern void test_can_sniffer_pacing_and_summary_flush(void);
     extern void test_can_sniffer_suppresses_hu_actions_locks_acc_and_lights(void);
     extern void test_can_sniffer_hard_30s_timeout_without_hu_stop(void);
+    extern void test_can_sniffer_53_id_bsi_burst_and_noisy_stress(void);
+    extern void test_can_sniffer_over_64_ids_tracks_late_0x0a4(void);
     RUN_TEST(test_can_sniffer_0xd0_start_stop_and_ack);
     RUN_TEST(test_can_sniffer_dedup_and_delta_trigger);
     RUN_TEST(test_can_sniffer_tx_logging_and_filter_bypass);
     RUN_TEST(test_can_sniffer_pacing_and_summary_flush);
     RUN_TEST(test_can_sniffer_suppresses_hu_actions_locks_acc_and_lights);
     RUN_TEST(test_can_sniffer_hard_30s_timeout_without_hu_stop);
+    RUN_TEST(test_can_sniffer_53_id_bsi_burst_and_noisy_stress);
+    RUN_TEST(test_can_sniffer_over_64_ids_tracks_late_0x0a4);
 
     return UNITY_END();
 }

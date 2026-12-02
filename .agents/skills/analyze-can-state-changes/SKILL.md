@@ -19,7 +19,7 @@ Extract all active CAN IDs that experienced payload changes, with their transiti
 ```bash
 ./tools/analyze_can_state_changes.py <capture_file>
 ```
-*Supports CSV (`Time Stamp,ID,...,D1..D8`), candump logs (`can0 123#...`), and OpenCanbox `dump_*.log`.*
+*Supports CSV (`Time Stamp,ID,...,D1..D8`), candump logs (`can0 123#...`), and OpenCanbox `dump_*.log` / `*_reconstructed.log` (note: ignores `[CAN_TX]` lines). When using `-d`, cap per-ID transitions via `-l 10` (`--limit 10`) instead of piping `| head`, which triggers `BrokenPipeError`.*
 
 ### B. Pinpoint a Known User Action (Toggles / Button Cycles)
 If the user toggled a button $N$ times (e.g. 6 toggles = 3 ON/OFF cycles of TA, ESP, Defrost, or A/C):

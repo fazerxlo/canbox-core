@@ -1,6 +1,7 @@
 #include "protocols/hiworld_connection.h"
 #include "protocols/hiworld_car_mapping.h"
 #include "core/can_router.h"
+#include "core/can_sniffer.h"
 #include "hal/hal_can.h"
 #include "hal/hal_system.h"
 #include <string.h>
@@ -139,6 +140,11 @@ static void handle_parsed_command(hiworld_connection_ctx_t *ctx, uint8_t cmd_id,
                 send_hiworld_frame(ctx, HIWORLD_CMD_HEARTBEAT, ack_payload, 1);
 
                 uint32_t now_ms = hal_get_tick_ms();
+                if (can_sniffer_is_active()) {
+                    /* Keep link alive with ACK only; suppress bulk state resync bursts while sniffing */
+                    ctx->last_024_rx_ms = now_ms;
+                    break;
+                }
                 bool model_changed = (ctx->state != HIWORLD_LINK_ACTIVE) ||
                                      (ctx->car_model_id != new_model_id) ||
                                      (ctx->car_variant != new_variant);

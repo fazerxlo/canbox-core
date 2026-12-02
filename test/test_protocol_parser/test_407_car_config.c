@@ -1183,3 +1183,59 @@ void test_peugeot_407_car_config_mdf_and_inhibit_guards(void) {
     TEST_ASSERT_EQUAL_INT(HAL_STATUS_ERROR, psa_car_config_apply_downlink(0x7B, 0x05, 0));
     TEST_ASSERT_FALSE(hal_can_native_get_last_sent_frame(&sent));
 }
+
+/* Virtual MDF 0x0DF B2 Bit 5 (0x20) RD4 Audio/DSP Popup Acknowledge */
+void test_peugeot_407_virtual_mdf_0x0df_audio_menu_ack(void) {
+    setUp_peugeot_407_car_config();
+    can_router_init();
+
+    /* Bring ignition ON via 0x036 so Virtual MDF is active */
+    can_frame_t f_ign = { .id = PSA_CAN_ID_REVERSE_IGNITION, .dlc = 8, .data = { 0x0E, 0x00, 0x00, 0x0F, 0x01, 0x00, 0x00, 0xA0 } };
+    can_router_process_can(&f_ign);
+    hal_can_native_clear_sent_frame();
+
+    /* 1. RD4 opens Treble menu (0x1E5 B4 Bit 7 = 0x80): immediate 0x0DF 10 00 70 */
+    can_frame_t f_1e5 = { .id = PSA_CAN_ID_RD4_AUDIO_SETTINGS, .dlc = 7, .data = { 0x3F, 0x42, 0x3F, 0x3F, 0xBF, 0x40, 0x0F } };
+    can_router_process_can(&f_1e5);
+
+    can_frame_t sent;
+    TEST_ASSERT_TRUE(hal_can_native_get_last_sent_frame(&sent));
+    TEST_ASSERT_EQUAL_HEX32(PSA_CAN_ID_MDF_STATUS_0DF, sent.id);
+    TEST_ASSERT_EQUAL_UINT8(3, sent.dlc);
+    const uint8_t exp_active[3] = { 0x10, 0x00, 0x70 };
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(exp_active, sent.data, 3);
+
+    /* 500 ms periodic tick also holds 0x0DF = 10 00 70 */
+    hal_can_native_clear_sent_frame();
+    for (int i = 0; i < 5; i++) {
+        psa_car_config_periodic_100ms();
+    }
+    can_frame_t history[8];
+    size_t count = hal_can_native_get_sent_history(history, 8);
+    bool found_0df_70 = false;
+    for (size_t i = 0; i < count; i++) {
+        if (history[i].id == PSA_CAN_ID_MDF_STATUS_0DF) {
+            TEST_ASSERT_EQUAL_HEX8_ARRAY(exp_active, history[i].data, 3);
+            found_0df_70 = true;
+        }
+    }
+    TEST_ASSERT_TRUE(found_0df_70);
+
+    /* 2. RD4 closes menu (0x1E5 active bits cleared): immediate 0x0DF 10 00 50 */
+    hal_can_native_clear_sent_frame();
+    f_1e5.data[4] = 0x3F;
+    can_router_process_can(&f_1e5);
+
+    TEST_ASSERT_TRUE(hal_can_native_get_last_sent_frame(&sent));
+    TEST_ASSERT_EQUAL_HEX32(PSA_CAN_ID_MDF_STATUS_0DF, sent.id);
+    const uint8_t exp_idle[3] = { 0x10, 0x00, 0x50 };
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(exp_idle, sent.data, 3);
+
+    /* 3. Physical MDF present suppresses event-driven 0x0DF */
+    can_frame_t f_525 = { .id = PSA_CAN_ID_MDF_DIAG_525, .dlc = 8, .data = { 0x05, 0x00, 0x00, 0x00, 0x00, 0xCC, 0x00, 0x00 } };
+    can_router_process_can(&f_525);
+    hal_can_native_clear_sent_frame();
+    f_1e5.data[4] = 0xBF;
+    can_router_process_can(&f_1e5);
+    TEST_ASSERT_FALSE(hal_can_native_get_last_sent_frame(&sent));
+}

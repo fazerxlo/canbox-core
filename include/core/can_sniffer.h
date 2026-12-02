@@ -10,10 +10,13 @@
 extern "C" {
 #endif
 
-#define SNIFFER_MAX_IDS             64
-#define SNIFFER_EVENT_QUEUE_SIZE    32
-#define SNIFFER_MAX_BATCH_PAYLOAD   52
-#define SNIFFER_MAX_DURATION_S      30
+#define SNIFFER_MAX_IDS                 80
+#define SNIFFER_EVENT_QUEUE_SIZE        16
+#define SNIFFER_MAX_BATCH_PAYLOAD       52
+#define SNIFFER_MAX_DURATION_S          30
+#define SNIFFER_UART_BYTES_PER_10MS     24
+#define SNIFFER_UART_BURST_CAP          57
+#define SNIFFER_DEFAULT_MIN_DELTA_MS    200
 
 #define SNIFFER_MODE_STOP           0x00
 #define SNIFFER_MODE_DELTA          0x01
@@ -70,6 +73,13 @@ uint16_t can_sniffer_get_dropped_count(void);
  * @brief Get number of unique CAN IDs tracked in the current session.
  */
 uint8_t can_sniffer_get_unique_id_count(void);
+
+/**
+ * @brief Configure minimum per-ID delta emission interval in milliseconds.
+ * High-churn periodic IDs are coalesced and emitted at most once per interval.
+ * @param interval_ms Minimum interval in ms (0 disables per-ID throttling).
+ */
+void can_sniffer_set_min_delta_interval_ms(uint16_t interval_ms);
 
 #ifdef __cplusplus
 }

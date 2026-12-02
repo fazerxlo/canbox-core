@@ -427,6 +427,7 @@ bool psa_car_config_is_mdf_present(void);
 bool psa_car_config_is_cached_valid(void);
 void psa_car_config_update_from_bsi(const uint8_t *data, uint8_t dlc);
 void psa_car_config_periodic_100ms(void);
+void psa_car_config_notify_audio_menu(bool active);
 void psa_car_config_cycle_trip_page(void);
 uint8_t psa_car_config_get_trip_page_mask(void);
 void psa_car_config_set_trip_reset(uint8_t trip_index);

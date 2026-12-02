@@ -435,6 +435,34 @@ void psa_car_config_get_cached(vehicle_config_t *cfg) {
     }
 }
 
+static hal_status_t psa_car_config_send_0x0df(bool audio_menu_active) {
+    /* 0x0DF (DLC 3): 10 00 50 idle, 10 00 70 (B2 Bit 5 = 0x20) while RD4 0x1E5 DSP menu is active.
+     * Physical EMF-C sets Bit 5 to acknowledge the audio popup; without it, RD4 aborts 0x1E5 after ~1.6-2.1s
+     * instead of holding the full ~7.2s idle timeout. */
+    can_frame_t frame_0df;
+    memset(&frame_0df, 0, sizeof(frame_0df));
+    frame_0df.id      = PSA_CAN_ID_MDF_STATUS_0DF;
+    frame_0df.dlc     = 3;
+    frame_0df.data[0] = 0x10;
+    frame_0df.data[1] = 0x00;
+    frame_0df.data[2] = audio_menu_active ? 0x70 : 0x50;
+    return hal_can_send(&frame_0df);
+}
+
+void psa_car_config_notify_audio_menu(bool active) {
+    if (psa_car_config_is_mdf_present()) {
+        return;
+    }
+
+    const vehicle_state_t *st = can_router_get_state();
+    if (st == NULL || (st->ignition_state != VEHICLE_IGNITION_ON &&
+                       st->ignition_state != VEHICLE_IGNITION_ACC)) {
+        return;
+    }
+
+    psa_car_config_send_0x0df(active);
+}
+
 static hal_status_t psa_car_config_send_0x167(void) {
     can_frame_t frame;
     memset(&frame, 0, sizeof(frame));
@@ -539,15 +567,8 @@ void psa_car_config_periodic_100ms(void) {
     if (++s_periodic_500ms_ticks >= 5) {
         s_periodic_500ms_ticks = 0;
 
-        /* 0x0DF (DLC 3): 10 00 50 */
-        can_frame_t frame_0df;
-        memset(&frame_0df, 0, sizeof(frame_0df));
-        frame_0df.id = PSA_CAN_ID_MDF_STATUS_0DF;
-        frame_0df.dlc = 3;
-        frame_0df.data[0] = 0x10;
-        frame_0df.data[1] = 0x00;
-        frame_0df.data[2] = 0x50;
-        hal_can_send(&frame_0df);
+        /* 0x0DF (DLC 3): 10 00 50 idle, 10 00 70 while RD4 DSP menu (0x1E5 active_mode >= 2) is open */
+        psa_car_config_send_0x0df(st->audio.valid && st->audio.active_mode >= 2);
 
         /* 0x1ED (DLC 1): [s_mdf_1ed_state] */
         psa_clim_send_1ed();

@@ -54,13 +54,13 @@ Embedded C99 CAN-to-UART bridge for **Peugeot 407 (PSA CAN2004 Comfort @ 125 kbp
 | :--- | :--- | :--- | :--- | :--- |
 | **Keys / Stalk / Console** | `0x21F`, `0x221`, `0x3E5` | `0x11`, `0x21` | `psa_407_hvac_body.c`, `test_407_swc_hvac_radar.c` | `407_01_STEERING_STALK_KEYS.md` |
 | **HVAC / Climate** | `0x1E3`, `0x1D0`, `0x0F6` | `0x31` | `psa_407_hvac_body.c`, `test_407_swc_hvac_radar.c` | `407_02_DUAL_ZONE_HVAC.md` |
-| **TPMS** | `0x268` | `0x66`, `0x65` | `psa_407_telemetry.c`, `test_407_tpms_extended.c` | `407_03_TPMS_TIRE_PRESSURE.md` |
+| **TPMS** | `0x1E1`, `0x3A1` | `0x18`, `0x66`, `0x65` | `psa_407_telemetry.c`, `test_407_tpms_extended.c` | `407_03_TPMS_TIRE_PRESSURE.md` |
 | **Parking Radar (AAS)** | `0x0E1` | `0x41`, `0x43` | `psa_407_hvac_body.c`, `test_407_swc_hvac_radar.c` | `407_04_PARKING_RADAR_AAS.md` |
-| **Steering Angle (SAS)** | `0x305` | `0x11` (B8–9) | `psa_407_hvac_body.c`, `test_407_swc_hvac_radar.c` | `407_05_STEERING_ANGLE_SAS.md` |
-| **Trip Computer** | `0x2A1`, `0x261`, `0x221`, `0x167` (TX) | `0x13`–`0x15`, `0x1B` | `psa_407_telemetry.c`, `psa_407_car_config.c`, `test_407_trip_doors.c` | `407_06_TRIP_COMPUTER_TELEMETRY.md` |
+| **Steering Angle (SAS)** | `0x10B` (`DLC 6`, real-car `B3=0x07`) | `0x11` (B6–7), `0x1A` (B6–7) | `profile_psa.c`, `test_407_swc_hvac_radar.c` | `407_05_STEERING_ANGLE_SAS.md` |
+| **Trip Computer** | `0x2A1` (T1), `0x261` (T2), `0x221`, `0x167` (TX) | `0x13`–`0x15`, `0x1B` | `psa_407_telemetry.c`, `psa_407_car_config.c`, `test_407_trip_doors.c` | `407_06_TRIP_COMPUTER_TELEMETRY.md` |
 | **Doors / Body / Speed** | `0x220`, `0x036`, `0x0F6`, `0x128`, `0x0B6` | `0x11`, `0x12`, `0x79` | `psa_407_telemetry.c`, `test_407_trip_doors.c` | `407_07_DOORS_BODY_STATUS.md` |
 | **JBL Amplifier / DSP** | `0x1E5`, `0x1A5` | `0x56`, `0x86`, `0xAD` | `psa_407_rd4_audio.c`, `test_407_rd4_media.c` | `407_08_JBL_AMPLIFIER_DSP.md` |
-| **RD4 Audio & Arbiter** | `0x165`, `0x225`, `0x265`, `0x2A5`, `0x0A4`, `0x325`–`0x3A6` | `0x84`, `0x85`, `0x97`, `0x60` | `psa_407_rd4_audio.c`, `psa_source_arbiter.c`, `test_407_rd4_media.c`, `test_407_source_arbiter.c` | `407_09_RD4_MFD_MEDIA_TEXT.md` |
+| **RD4 Audio & Arbiter** | `0x165`, `0x225`, `0x265`, `0x2A5`, `0x0A4`, `0x09F`/`0x11F` (TX), `0x325`–`0x3A6` | `0x84`, `0x85`, `0x97`, `0x98`, `0x60` | `psa_407_rd4_audio.c`, `psa_source_arbiter.c`, `test_407_rd4_media.c`, `test_407_source_arbiter.c` | `407_09_RD4_MFD_MEDIA_TEXT.md` |
 | **Clock / MFD Emulation** | `0x3F6` (TX), `0x0DF` (TX), `0x167` (TX), `0x525` | `0xCB`, `0xA6`, `0x9A`, `0xCA` | `psa_407_car_config.c`, `test_407_car_config.c` | `407_10_BSI_SETTINGS_CLOCK_SYNC.md` |
 | **Car Config (BSI)** | `0x361`, `0x260`, `0x15B` (TX) | `0x71`, `0x72`, `0x76`, `0x79`, `0x7B`, `0x7D` | `psa_407_car_config.c`, `test_407_car_config.c` | `407_11_CAR_CONFIGURATION_OPTIONS.md` |
 | **Alerts & Diagnostics** | `0x120`, `0x1A1` | `0x42`, `0xEA`, `0xFA` | `psa_407_alerts.c`, `test_407_alerts.c` | `407_12_ALERTS_DIAGNOSTICS.md` |

@@ -869,16 +869,22 @@ void psa_rd4_decode_frame(const can_frame_t *frame, vehicle_state_t *state) {
                 state->dirty.audio = true;
             }
             break;
-        case PSA_CAN_ID_RD4_AUDIO_SETTINGS:
+        case PSA_CAN_ID_RD4_AUDIO_SETTINGS: {
             /* Ignore transient 0x1E5 frames while RD4 is powered off or in sleep/reset */
             if (state->media.radio.present &&
                 (state->media.radio.power_status == 0 || state->media.radio.sleep)) {
                 break;
             }
+            bool was_dsp_active = (state->audio.valid && state->audio.active_mode >= 2);
             if (psa_decode_rd4_audio_settings_0x1e5(frame->data, frame->dlc, &state->audio)) {
                 state->dirty.audio = true;
             }
+            bool is_dsp_active = (state->audio.valid && state->audio.active_mode >= 2);
+            if (is_dsp_active != was_dsp_active) {
+                psa_car_config_notify_audio_menu(is_dsp_active);
+            }
             break;
+        }
         case PSA_CAN_ID_STATION_LIST_125: {
             bool prev_cd_text_valid = state->media.cd_text.valid;
             psa_rd4_isotp_result_t res = psa_rd4_process_can_0x125_media(&state->media, &s_rd4_list_isotp_ctx, frame->data, frame->dlc);
