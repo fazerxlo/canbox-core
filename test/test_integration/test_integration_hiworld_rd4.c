@@ -4,6 +4,7 @@
 #include "protocols/proto_hiworld.h"
 #include "protocols/hu_protocol.h"
 #include "protocols/hiworld_connection.h"
+#include "protocols/hiworld_psa_builders.h"
 #include "hal/hal_gpio.h"
 
 
@@ -125,10 +126,42 @@ void test_integration_hiworld_steering_angle_trajectory_pipeline(void) {
     TEST_ASSERT_EQUAL_UINT32(sizeof(exp_90r), rx_len);
     TEST_ASSERT_EQUAL_HEX8_ARRAY(exp_90r, rx_buf, sizeof(exp_90r));
 
-    /* Sensor error flag in Byte 3: frame discarded */
-    sas.data[0] = 0x00; sas.data[1] = 0x00; sas.data[3] = 0x01;
+    /* Genuine SAS fault code in Byte 3 (CODE_DEFAUT_VOL, Bits 6:3 = 0x78): frame discarded */
+    sas.data[0] = 0x00; sas.data[1] = 0x00; sas.data[3] = 0x08;
     can_router_process_can(&sas);
     TEST_ASSERT_EQUAL_UINT32(0, read_uart_output(rx_buf, sizeof(rx_buf)));
+
+    /* Real Peugeot 407 DLC=6 payloads (can_sniff_2025-01-01_01-00-42_reconstructed.log):
+     * 1) Init/invalid sentinel 7FFFFF07C300 (B0..B1 = 0x7FFF, B3 = 0x07): discarded */
+    can_frame_t real_init = { .id = 0x10B, .dlc = 6, .data = { 0x7F, 0xFF, 0xFF, 0x07, 0xC3, 0x00 } };
+    can_router_process_can(&real_init);
+    TEST_ASSERT_EQUAL_UINT32(0, read_uart_output(rx_buf, sizeof(rx_buf)));
+    TEST_ASSERT_EQUAL_INT16(-90, can_router_get_state()->steering_angle_deg);
+
+    /* 2) Real-car +27.0 deg CCW with B3 = 0x07 (010E00075D00 -> UART -27 deg = 0xFFE5) */
+    can_frame_t real_ccw = { .id = 0x10B, .dlc = 6, .data = { 0x01, 0x0E, 0x00, 0x07, 0x5D, 0x00 } };
+    can_router_process_can(&real_ccw);
+    rx_len = read_uart_output(rx_buf, sizeof(rx_buf));
+    const uint8_t exp_27l[] = { 0x5A, 0xA5, 0x0A, 0x11, 0x27, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xE5, 0x5E, 0x22, 0xA5 };
+    TEST_ASSERT_EQUAL_UINT32(sizeof(exp_27l), rx_len);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(exp_27l, rx_buf, sizeof(exp_27l));
+    uint8_t tel_1a[32];
+    size_t tel_len = build_hiworld_telemetry_1a(can_router_get_state(), tel_1a, sizeof(tel_1a));
+    TEST_ASSERT_EQUAL_UINT32(17, tel_len);
+    TEST_ASSERT_EQUAL_HEX8(0xFF, tel_1a[10]);
+    TEST_ASSERT_EQUAL_HEX8(0xE5, tel_1a[11]);
+
+    /* 3) Real-car -120.0 deg CW with B3 = 0x87 (FB5013873F12 -> UART +120 deg = 0x0078) */
+    can_frame_t real_cw = { .id = 0x10B, .dlc = 6, .data = { 0xFB, 0x50, 0x13, 0x87, 0x3F, 0x12 } };
+    can_router_process_can(&real_cw);
+    rx_len = read_uart_output(rx_buf, sizeof(rx_buf));
+    const uint8_t exp_120r[] = { 0x5A, 0xA5, 0x0A, 0x11, 0x27, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x78, 0x5E, 0x22, 0x39 };
+    TEST_ASSERT_EQUAL_UINT32(sizeof(exp_120r), rx_len);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(exp_120r, rx_buf, sizeof(exp_120r));
+    tel_len = build_hiworld_telemetry_1a(can_router_get_state(), tel_1a, sizeof(tel_1a));
+    TEST_ASSERT_EQUAL_UINT32(17, tel_len);
+    TEST_ASSERT_EQUAL_HEX8(0x00, tel_1a[10]);
+    TEST_ASSERT_EQUAL_HEX8(0x78, tel_1a[11]);
 }
 
 void test_integration_hiworld_outside_temp_pipeline(void) {

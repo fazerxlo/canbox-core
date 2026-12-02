@@ -25,12 +25,20 @@ When the vehicle is running (`0x036` Ignition ON) and placed in reverse gear (`0
 
 ### 2.1 PSA Comfort CAN Steering Angle Frame (`0x10B`)
 - **CAN ID (Comfort 125 kbps):** `0x10B` (Standard 11-bit Identifier, routed by BSI from CAN IS `0x305`)
-- **DLC:** 8 bytes (7 or 8 bytes accepted)
-- **Transmission Cycle:** Periodic 50 ms
-- **Quiescent / Center Frame:** `00 00 00 00 00 00 00 00`
+- **DLC:** 6 bytes on real Peugeot 407 (4–8 bytes accepted)
+- **Transmission Cycle:** Periodic 50–100 ms
+- **Real-Car Payloads (Peugeot 407):**
+  - Init / invalid sentinel: `7F FF FF 07 C3 00` (`B0..B1 = 0x7FFF`, `B3 = 0x07`)
+  - Valid stationary / CCW (Left): `01 0E 00 07 5D 00` (`+27.0°`, `B3 = 0x07`)
+  - Valid CW (Right): `FB 50 13 87 3F 12` (`-120.0°`, `B3 = 0x87`)
 
 > [!IMPORTANT]
-> **Byte 3 Validation Gate:** Hiworld PA12.20 validates the status byte (`Byte 3`) of `0x10B`. Non-zero error bits in `Byte 3..7` cause the decoder to discard the frame and freeze or zero out the UART steering angle output. Setting `Bytes 2..7` to `0x00` guarantees acceptance.
+> **Byte 3 (`IS_DAT_VOL` / `CAPT_VOL` Status) Validation Gate:**
+> - **Bit 7 (`0x80`):** `SENS_ROT_VOL` — Rotation direction (`0` = CCW/Left/stationary, `1` = CW/Right).
+> - **Bits 6:3 (`0x78`):** `CODE_DEFAUT_VOL` — 4-bit sensor fault code (`0x0` = OK; non-zero = genuine SAS fault, discard frame).
+> - **Bits 2:0 (`0x07`):** `TRIM_VOL` / `CALIBRATION_VOL` / `ETAT_CAPT_VOL` — `0x07` on a healthy calibrated Peugeot 407 (`0x07` CCW/stationary, `0x87` CW); synthetic benches may send `0x00`.
+>
+> Decoders MUST mask only the fault bits `(data[3] & 0x78) != 0` (plus the `0x7FFF` invalid angle sentinel), **never** `data[3] != 0x00`, which would drop 100% of real Peugeot 407 frames.
 
 ### 2.2 Physical Scaling & Direction (PSA CAN vs. Hiworld UART):
 On the PSA CAN bus (`0x10B` / `0x305`), the angle is encoded in **tenths of a degree ($0.1^\circ$)**, where **Left (CCW) is positive** and **Right (CW) is negative**:
@@ -146,8 +154,8 @@ static inline void psa_sas_send_hiworld(psa_sas_ctx_t *ctx) {
 static inline bool psa_sas_process_can_0x10B(psa_sas_ctx_t *ctx, const uint8_t *data, uint8_t dlc) {
     if (!ctx || !data || dlc < 4U) return false;
 
-    /* Reject frame if sensor error flags are set in Byte 3 */
-    if (data[3] != 0x00U) return false;
+    /* Reject frame if sensor fault code (CODE_DEFAUT_VOL, Bits 6:3) is non-zero */
+    if ((data[3] & 0x78U) != 0x00U) return false;
 
     /* Unpack Big-Endian signed 16-bit angle (0.1 deg units, +Left / -Right) */
     int16_t raw_deci_deg = (int16_t)(((uint16_t)data[0] << 8) | (uint16_t)data[1]);

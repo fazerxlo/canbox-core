@@ -113,7 +113,13 @@ static void psa_decode_bsi_slow_0x0f6(const can_frame_t *frame, vehicle_state_t 
 /* PSA Comfort CAN 0x10B: BSI-routed steering wheel angle (0.1 deg, signed BE, +Left / -Right) */
 static void psa_decode_steering_angle_0x10b_profile(const can_frame_t *frame, vehicle_state_t *state) {
     if (frame->dlc < 4) return;
-    if (frame->data[3] != 0x00) return; /* Sensor error flags set: discard */
+    /* Byte 3 (IS_DAT_VOL / CAPT_VOL status):
+     *   Bit 7   (0x80): SENS_ROT_VOL (0 = CCW/stationary, 1 = CW)
+     *   Bit 6:3 (0x78): CODE_DEFAUT_VOL (4-bit sensor fault code; 0 = OK)
+     *   Bit 2:0 (0x07): TRIM_VOL / CALIBRATION_VOL / ETAT_CAPT_VOL
+     *                   (0x07 on healthy Peugeot 407; 0x00 on synthetic benches)
+     * Reject only genuine fault bits in Bits 6:3, accepting real-car 0x07 / 0x87 and synthetic 0x00. */
+    if ((frame->data[3] & 0x78U) != 0U) return;
 
     int16_t raw_deci_deg = (int16_t)read_be16_local(&frame->data[0]);
     if (raw_deci_deg == (int16_t)0x7FFF) return; /* Invalid sentinel */
