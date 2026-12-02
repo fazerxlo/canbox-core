@@ -213,6 +213,13 @@ void can_sniffer_stop(uint32_t now_ms) {
     }
 }
 
+void can_sniffer_abort(uint32_t now_ms) {
+    (void)now_ms;
+    if (s_sniffer_state != SNIFFER_STATE_IDLE) {
+        emit_finished_and_idle();
+    }
+}
+
 bool can_sniffer_is_active(void) {
     return (s_sniffer_state != SNIFFER_STATE_IDLE);
 }

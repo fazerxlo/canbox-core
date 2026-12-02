@@ -1,6 +1,7 @@
 #include "core/vehicle_profile.h"
 #include "core/can_router.h"
 #include "profiles/peugeot_407.h"
+#include "profiles/psa_source_arbiter.h"
 #include "protocols/hu_protocol.h"
 #include <string.h>
 
@@ -343,11 +344,22 @@ static const profile_can_rule_t s_psa_rules[] = {
     { PSA_CAN_ID_MDF_DIAG_525,       psa_decode_mdf_presence_profile },
 };
 
+void psa_on_rd4_disconnect(vehicle_state_t *state) {
+    s_rd4_seen_idle    = false;
+    s_rd4_prev_powered = false;
+    s_rd4_manual_acc   = false;
+    if (state != NULL) {
+        psa_update_derived_power_state(state);
+    }
+}
+
 static void psa_on_bus_sleep(void) {
     s_prev_ignition_on = false;
     s_rd4_prev_powered = false;
     s_rd4_seen_idle    = false;
     s_rd4_manual_acc   = false;
+    psa_rd4_reset_isotp();
+    psa_source_arbiter_abort_on_rd4_disconnect();
 }
 
 static void psa_init(void) {

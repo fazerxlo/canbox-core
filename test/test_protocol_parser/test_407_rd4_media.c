@@ -347,10 +347,16 @@ void test_peugeot_407_rd4_vector_2_isotp_radiotext(void) {
     const uint8_t cf3[] = { 0x23, 0x20, 0x52, 0x68, 0x61, 0x70, 0x73, 0x6F };
     const uint8_t cf4[] = { 0x24, 0x64, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00 };
 
+    /* Verify 0x09F Flow Control is suppressed when radio.present == false */
+    can_frame_t fc_frame;
+    hal_can_native_clear_sent_frame();
+    TEST_ASSERT_FALSE(psa_rd4_process_can_0x0a4(&media.radio, &isotp, ff, sizeof(ff)));
+    TEST_ASSERT_FALSE(hal_can_native_get_last_sent_frame(&fc_frame));
+
+    media.radio.present = true;
     hal_can_native_clear_sent_frame();
     TEST_ASSERT_FALSE(psa_rd4_process_can_0x0a4(&media.radio, &isotp, ff, sizeof(ff)));
     TEST_ASSERT_TRUE(isotp.active);
-    can_frame_t fc_frame;
     TEST_ASSERT_TRUE(hal_can_native_get_last_sent_frame(&fc_frame));
     TEST_ASSERT_EQUAL_HEX32(0x09F, fc_frame.id);
     TEST_ASSERT_EQUAL_UINT8(3, fc_frame.dlc);
@@ -808,6 +814,7 @@ void test_peugeot_407_rd4_preset_memory_list(void) {
     const uint8_t can_125_cf5[] = { 0x25, 0x4F, 0x4A, 0x4B, 0x41, 0x20, 0xB0 };
 
     media.radio.band = 0x01; /* Initial band: FM1 */
+    media.radio.present = true;
     hal_can_native_clear_sent_frame();
     psa_rd4_process_can_0x125(&media.radio, &isotp, can_125_ff, sizeof(can_125_ff));
     TEST_ASSERT_TRUE(isotp.active);

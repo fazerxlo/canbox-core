@@ -19,10 +19,20 @@
 
 #define CAN_INTERFACE_NAME "vcan0"
 
-static int s_can_fd = -1;
+static int  s_can_fd = -1;
+static bool s_can_silent = false;
+
+void hal_can_set_silent(bool silent) {
+    s_can_silent = silent;
+}
+
+bool hal_can_is_silent(void) {
+    return s_can_silent;
+}
 
 hal_status_t hal_can_init(can_baudrate_t baudrate) {
     (void)baudrate; // Baudrate is determined by the virtual link setup on Linux host
+    s_can_silent = true;
 
     if (s_can_fd >= 0) {
         close(s_can_fd);
@@ -136,6 +146,9 @@ void hal_can_native_clear_sent_frame(void) {
 hal_status_t hal_can_send(const can_frame_t *frame) {
     if (!frame) {
         return HAL_STATUS_ERROR;
+    }
+    if (s_can_silent) {
+        return HAL_STATUS_BUSY;
     }
 
     if (s_can_tx_hook) {

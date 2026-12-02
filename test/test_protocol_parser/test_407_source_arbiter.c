@@ -7,9 +7,13 @@
 #include "protocols/hiworld_psa_builders.h"
 #include "protocols/raise_psa_builders.h"
 #include "hal/hal_gpio.h"
+#include "core/can_sniffer.h"
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
+
+extern void hal_uart_native_clear_tx_history(void);
+extern size_t hal_uart_native_get_tx_history(uint8_t *out_buf, size_t max_len);
 
 bool hal_can_native_get_last_sent_frame(can_frame_t *out_frame);
 size_t hal_can_native_get_sent_history(can_frame_t *out_frames, size_t max_count);
@@ -68,10 +72,17 @@ void test_peugeot_407_rd4_audio_source_switching(void) {
     psa_source_arbiter_update_stalk_rotary(0x42);
     TEST_ASSERT_EQUAL_UINT8(0x42, psa_source_arbiter_get_stalk_rotary());
 
+    /* Verify 0x21F is suppressed when radio.present == false */
+    can_frame_t frame_sent;
+    hal_can_native_clear_sent_frame();
+    psa_source_arbiter_handle_hu_cmd(0x03, 0x01);
+    TEST_ASSERT_FALSE(hal_can_native_get_last_sent_frame(&frame_sent));
+
+    ((vehicle_state_t *)can_router_get_state())->media.radio.present = true;
+
     /* 1. Downlink: Switch RD4 to Tuner (SubCmd 0x03, Param 0x01) */
     hal_can_native_clear_sent_frame();
     psa_source_arbiter_handle_hu_cmd(0x03, 0x01);
-    can_frame_t frame_sent;
     TEST_ASSERT_TRUE(hal_can_native_get_last_sent_frame(&frame_sent));
     TEST_ASSERT_EQUAL_HEX32(0x21F, frame_sent.id);
     TEST_ASSERT_EQUAL_UINT8(3, frame_sent.dlc);
@@ -79,6 +90,8 @@ void test_peugeot_407_rd4_audio_source_switching(void) {
     TEST_ASSERT_EQUAL_HEX8(0x42, frame_sent.data[1]); /* Rolling rotary counter preserved */
 
     /* 2. Downlink: Switch RD4 to Internal CD (SubCmd 0x03, Param 0x02) */
+    psa_source_arbiter_init();
+    psa_source_arbiter_update_stalk_rotary(0x42);
     hal_can_native_clear_sent_frame();
     psa_source_arbiter_handle_hu_cmd(0x03, 0x02);
     TEST_ASSERT_TRUE(hal_can_native_get_last_sent_frame(&frame_sent));
@@ -87,6 +100,8 @@ void test_peugeot_407_rd4_audio_source_switching(void) {
     TEST_ASSERT_EQUAL_HEX8(0x42, frame_sent.data[1]);
 
     /* 3. Downlink: Switch RD4 to Line In 1 / AUX 1 (SubCmd 0x03, Param 0x03) */
+    psa_source_arbiter_init();
+    psa_source_arbiter_update_stalk_rotary(0x42);
     hal_can_native_clear_sent_frame();
     psa_source_arbiter_handle_hu_cmd(0x03, 0x03);
     TEST_ASSERT_TRUE(hal_can_native_get_last_sent_frame(&frame_sent));
@@ -94,6 +109,8 @@ void test_peugeot_407_rd4_audio_source_switching(void) {
     TEST_ASSERT_EQUAL_UINT8(PSA_RD4_SRC_AUX, psa_source_arbiter_get_target_source());
 
     /* 4. Downlink: Switch RD4 to Line In 1 / AUX 1 via Audio Start (SubCmd 0x02, Param 0x01) */
+    psa_source_arbiter_init();
+    psa_source_arbiter_update_stalk_rotary(0x42);
     hal_can_native_clear_sent_frame();
     psa_source_arbiter_handle_hu_cmd(0x02, 0x01);
     TEST_ASSERT_TRUE(hal_can_native_get_last_sent_frame(&frame_sent));
@@ -593,6 +610,7 @@ void test_peugeot_407_rd4_f1_key_pulses(void) {
     can_router_init();
     psa_source_arbiter_init();
     psa_source_arbiter_update_stalk_rotary(5);
+    ((vehicle_state_t *)can_router_get_state())->media.radio.present = true;
 
     can_frame_t history[4];
     size_t count;
@@ -710,7 +728,12 @@ void test_peugeot_407_downlink_0x21_fascia_3e5_mdf_gating(void) {
     can_frame_t sent;
     TEST_ASSERT_FALSE(hal_can_native_get_last_sent_frame(&sent));
 
-    /* 2. Stalk Src (0x26 from QF_Canbus_system) still pulses 0x21F even without MDF */
+    /* 2. Stalk Src (0x26 from QF_Canbus_system) pulses 0x21F only when RD4 is present */
+    hal_can_native_clear_sent_frame();
+    psa_source_arbiter_handle_downlink_key(0x26, 1);
+    TEST_ASSERT_FALSE(hal_can_native_get_last_sent_frame(&sent));
+
+    ((vehicle_state_t *)can_router_get_state())->media.radio.present = true;
     hal_can_native_clear_sent_frame();
     psa_source_arbiter_handle_downlink_key(0x26, 1);
     can_frame_t history[4];
@@ -780,4 +803,214 @@ void test_peugeot_407_downlink_0x21_fascia_3e5_mdf_gating(void) {
     TEST_ASSERT_TRUE(hal_can_native_get_last_sent_frame(&sent));
     TEST_ASSERT_EQUAL_HEX32(0x3E5, sent.id);
     TEST_ASSERT_EQUAL_HEX8(0x00, sent.data[5]);
+}
+
+void test_fail_silent_qualification_and_fault_relock(void) {
+    can_router_init();
+    hal_can_set_silent(true);
+    hal_can_native_clear_sent_frame();
+
+    TEST_ASSERT_TRUE(hal_can_is_silent());
+
+    /* 1. While silent, hal_can_send() must return HAL_STATUS_BUSY and emit zero frames */
+    can_frame_t tx_probe = { .id = 0x167, .dlc = 8, .data = { 0x08, 0x06, 0xFF, 0xFF, 0x7F, 0xFF, 0x00, 0x00 } };
+    can_frame_t sent;
+    TEST_ASSERT_EQUAL_INT(HAL_STATUS_BUSY, hal_can_send(&tx_probe));
+    TEST_ASSERT_FALSE(hal_can_native_get_last_sent_frame(&sent));
+
+    /* 2. Extended, remote, and unmapped IDs must NOT unlock Silent Mode */
+    can_frame_t f_ext = { .id = 0x036, .dlc = 8, .is_extended = true };
+    can_frame_t f_rtr = { .id = 0x036, .dlc = 8, .is_remote = true };
+    can_frame_t f_unmapped = { .id = 0x7FE, .dlc = 8 };
+    can_router_process_can(&f_ext);
+    can_router_process_can(&f_rtr);
+    can_router_process_can(&f_unmapped);
+    TEST_ASSERT_TRUE(hal_can_is_silent());
+
+    /* 3. First valid PSA frame (0x036): still silent (requires >= 2 valid frames) */
+    can_frame_t f_036 = { .id = 0x036, .dlc = 8, .data = { 0x0E, 0x00, 0x00, 0x0F, 0x02, 0x00, 0x00, 0xA0 } };
+    can_frame_t f_0f6 = { .id = 0x0F6, .dlc = 8, .data = { 0x80, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x20 } };
+    can_router_process_can(&f_036);
+    TEST_ASSERT_TRUE(hal_can_is_silent());
+    TEST_ASSERT_EQUAL_INT(HAL_STATUS_BUSY, hal_can_send(&tx_probe));
+
+    /* 4. Second valid PSA frame (0x0F6): unlocks Normal Mode */
+    can_router_process_can(&f_0f6);
+    TEST_ASSERT_FALSE(hal_can_is_silent());
+    TEST_ASSERT_EQUAL_INT(HAL_STATUS_OK, hal_can_send(&tx_probe));
+    TEST_ASSERT_TRUE(hal_can_native_get_last_sent_frame(&sent));
+
+    /* 5. Bus-Off / Error-Passive fault notification re-locks Silent Mode and resets counter */
+    hal_can_native_clear_sent_frame();
+    can_router_notify_can_fault();
+    TEST_ASSERT_TRUE(hal_can_is_silent());
+    TEST_ASSERT_EQUAL_INT(HAL_STATUS_BUSY, hal_can_send(&tx_probe));
+
+    can_router_process_can(&f_036);
+    TEST_ASSERT_TRUE(hal_can_is_silent());
+    can_router_process_can(&f_0f6);
+    TEST_ASSERT_FALSE(hal_can_is_silent());
+
+    /* 6. 3.0s bus sleep re-locks Silent Mode until 2 valid frames arrive after wake */
+    for (int i = 0; i < 30; i++) {
+        can_router_periodic_100ms();
+    }
+    TEST_ASSERT_TRUE(can_router_is_bus_sleeping());
+    TEST_ASSERT_TRUE(hal_can_is_silent());
+
+    can_router_process_can(&f_036);
+    TEST_ASSERT_FALSE(can_router_is_bus_sleeping());
+    TEST_ASSERT_TRUE(hal_can_is_silent());
+    can_router_process_can(&f_0f6);
+    TEST_ASSERT_FALSE(hal_can_is_silent());
+}
+
+void test_peugeot_407_rd4_3s_disconnect_watchdog_aborts_21f_and_isotp(void) {
+    hu_protocol_set_active(HU_PROTOCOL_HIWORLD);
+    hal_can_set_silent(false);
+    can_router_init();
+    psa_source_arbiter_init();
+
+    const can_frame_t f_0f6_on = { .id = 0x0F6, .dlc = 8, .data = { 0x88, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x20 } };
+    const can_frame_t f_036_on = { .id = 0x036, .dlc = 8, .data = { 0x0E, 0x00, 0x00, 0x0F, 0x01, 0x00, 0x00, 0xA0 } };
+    const can_frame_t f_165_tuner = { .id = 0x165, .dlc = 4, .data = { 0xC8, 0xD0, 0x10, 0x00 } };
+    const can_frame_t f_165_warm_rst = { .id = 0x165, .dlc = 4, .data = { 0x00, 0x00, 0x00, 0x00 } };
+
+    can_router_process_can(&f_0f6_on);
+    can_router_process_can(&f_036_on);
+    can_router_process_can(&f_165_tuner);
+
+    const vehicle_state_t *st = can_router_get_state();
+    TEST_ASSERT_TRUE(st->media.radio.present);
+    TEST_ASSERT_EQUAL_UINT8(1, st->media.radio.power_status);
+
+    /* Start an ISO-TP 0x0A4 stream + HU source switch to AUX, then emit warm-reset 00 00 00 00 + silence */
+    can_frame_t f_0a4_ff = { .id = 0x0A4, .dlc = 8, .data = { 0x10, 0x1D, 0x10, 0x00, 0x00, 0x00, 'A', 'B' } };
+    can_router_process_can(&f_0a4_ff);
+    psa_source_arbiter_handle_hu_cmd(0x03, 0x03);
+    TEST_ASSERT_TRUE(psa_source_arbiter_is_switching_in_progress());
+
+    can_router_process_can(&f_165_warm_rst);
+    hal_uart_native_clear_tx_history();
+
+    /* Keep BSI 0x036 alive while 0x165 is silent for 29 ticks (2.9s): still present */
+    for (int i = 0; i < 29; i++) {
+        can_router_process_can(&f_036_on);
+        can_router_periodic_100ms();
+    }
+    TEST_ASSERT_TRUE(st->media.radio.present);
+
+    /* 30th tick (3.0s without valid 0x165): RD4 disconnect watchdog fires */
+    hal_uart_native_clear_tx_history();
+    can_router_process_can(&f_036_on);
+    can_router_periodic_100ms();
+
+    TEST_ASSERT_FALSE(st->media.radio.present);
+    TEST_ASSERT_EQUAL_UINT8(0, st->media.radio.power_status);
+    TEST_ASSERT_EQUAL_HEX8(0xFF, st->media.radio.source_mode);
+    TEST_ASSERT_FALSE(psa_source_arbiter_is_switching_in_progress());
+
+    /* Verify Cmd 0x84 radio-OFF packet was pushed on UART */
+    uint8_t uart_tx[128];
+    size_t uart_len = hal_uart_native_get_tx_history(uart_tx, sizeof(uart_tx));
+    bool saw_84_off = false;
+    for (size_t i = 0; i + 9 < uart_len; i++) {
+        if (uart_tx[i] == 0x5A && uart_tx[i + 1] == 0xA5 &&
+            uart_tx[i + 3] == 0x84 && uart_tx[i + 4] == 0xFF && uart_tx[i + 9] == 0x00) {
+            saw_84_off = true;
+            break;
+        }
+    }
+    TEST_ASSERT_TRUE(saw_84_off);
+
+    /* Verify zero further 0x21F or 0x09F/0x11F TX while radio.present == false */
+    can_frame_t sent;
+    for (int i = 0; i < 20; i++) {
+        can_router_process_can(&f_036_on);
+        hal_can_native_clear_sent_frame();
+        psa_source_arbiter_tick_100ms();
+        TEST_ASSERT_FALSE(hal_can_native_get_last_sent_frame(&sent));
+    }
+    hal_can_native_clear_sent_frame();
+    psa_source_arbiter_handle_hu_cmd(0x03, 0x02);
+    psa_source_arbiter_handle_f1_cmd(0x01, 0x00);
+    can_router_process_can(&f_0a4_ff);
+    TEST_ASSERT_FALSE(hal_can_native_get_last_sent_frame(&sent));
+}
+
+void test_peugeot_407_hu_disconnect_fascia_3e5_and_sniffer_watchdog(void) {
+    hu_protocol_set_active(HU_PROTOCOL_HIWORLD);
+    hal_can_set_silent(false);
+    can_router_init();
+    psa_car_config_init();
+    psa_source_arbiter_init();
+
+    const can_frame_t f_036_off = { .id = 0x036, .dlc = 8, .data = { 0x0E, 0x00, 0x00, 0x0F, 0x02, 0x00, 0x00, 0xA0 } };
+    const can_frame_t f_0f6_off = { .id = 0x0F6, .dlc = 8, .data = { 0x80, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x20 } };
+    can_router_process_can(&f_036_off);
+    can_router_process_can(&f_0f6_off);
+
+    /* Part 1: Stuck 0x3E5 fascia key auto-release after 2000ms (20 x 100ms ticks) */
+    psa_car_config_notify_mdf_seen();
+    hal_can_native_clear_sent_frame();
+    psa_source_arbiter_handle_downlink_key(0x16, 1); /* Menu press */
+    can_frame_t sent;
+    TEST_ASSERT_TRUE(hal_can_native_get_last_sent_frame(&sent));
+    TEST_ASSERT_EQUAL_HEX32(0x3E5, sent.id);
+    TEST_ASSERT_EQUAL_HEX8(0x40, sent.data[0]);
+
+    hal_can_native_clear_sent_frame();
+    for (int i = 0; i < 19; i++) {
+        can_router_process_can(&f_036_off);
+        can_router_periodic_100ms();
+    }
+    TEST_ASSERT_FALSE(hal_can_native_get_last_sent_frame(&sent));
+
+    /* 20th tick (2.0s): auto-emits 0x3E5 00 00 00 00 00 00 release */
+    can_router_process_can(&f_036_off);
+    can_router_periodic_100ms();
+    TEST_ASSERT_TRUE(hal_can_native_get_last_sent_frame(&sent));
+    TEST_ASSERT_EQUAL_HEX32(0x3E5, sent.id);
+    TEST_ASSERT_EQUAL_UINT8(6, sent.dlc);
+    for (int b = 0; b < 6; b++) {
+        TEST_ASSERT_EQUAL_HEX8(0x00, sent.data[b]);
+    }
+
+    /* Part 2a: Sniffer auto-stops after 5.0s of CAN silence and enters bus sleep */
+    can_sniffer_start(SNIFFER_MODE_DELTA, 30, 0);
+    TEST_ASSERT_TRUE(can_sniffer_is_active());
+    TEST_ASSERT_TRUE(hal_gpio_read(GPIO_PIN_HEADUNIT_POWER));
+
+    for (int i = 0; i < 49; i++) {
+        can_router_periodic_100ms();
+    }
+    TEST_ASSERT_TRUE(can_sniffer_is_active());
+    TEST_ASSERT_TRUE(hal_gpio_read(GPIO_PIN_HEADUNIT_POWER));
+
+    /* 50th tick (5.0s CAN silence): sniffer aborts, ACC drops OFF, bus enters sleep + silent */
+    can_router_periodic_100ms();
+    TEST_ASSERT_FALSE(can_sniffer_is_active());
+    TEST_ASSERT_FALSE(hal_gpio_read(GPIO_PIN_HEADUNIT_POWER));
+    TEST_ASSERT_TRUE(hal_gpio_read(GPIO_PIN_CAN_STBY));
+    TEST_ASSERT_TRUE(can_router_is_bus_sleeping());
+    TEST_ASSERT_TRUE(hal_can_is_silent());
+
+    /* Part 2b: Sniffer auto-stops after 15.0s without HU UART bytes even while CAN is active */
+    can_router_process_can(&f_036_off);
+    can_router_process_can(&f_0f6_off);
+    TEST_ASSERT_FALSE(hal_can_is_silent());
+
+    can_sniffer_start(SNIFFER_MODE_DELTA, 30, 0);
+    TEST_ASSERT_TRUE(can_sniffer_is_active());
+    for (int i = 0; i < 149; i++) {
+        can_router_process_can(&f_036_off);
+        can_router_periodic_100ms();
+    }
+    TEST_ASSERT_TRUE(can_sniffer_is_active());
+    TEST_ASSERT_TRUE(hal_gpio_read(GPIO_PIN_HEADUNIT_POWER));
+
+    can_router_process_can(&f_036_off);
+    can_router_periodic_100ms();
+    TEST_ASSERT_FALSE(can_sniffer_is_active());
+    TEST_ASSERT_FALSE(hal_gpio_read(GPIO_PIN_HEADUNIT_POWER));
 }

@@ -46,6 +46,18 @@ void hal_can_set_tx_hook(hal_can_tx_hook_t hook);
 hal_status_t hal_can_init(can_baudrate_t baudrate);
 
 /**
+ * @brief Enable or disable CAN controller hardware Silent (Listen-Only) mode.
+ * When silent == true, the controller receives frames without driving ACK/error bits
+ * and hal_can_send() returns HAL_STATUS_BUSY without queuing TX objects.
+ */
+void hal_can_set_silent(bool silent);
+
+/**
+ * @brief Return true if the CAN controller is currently in Silent Mode.
+ */
+bool hal_can_is_silent(void);
+
+/**
  * @brief Configure hardware accept filters.
  * @param filters Array of filter definitions.
  * @param count Number of filters in the array.

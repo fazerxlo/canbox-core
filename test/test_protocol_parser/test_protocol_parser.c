@@ -1,4 +1,5 @@
 #include "unity.h"
+#include "hal/hal_can.h"
 #include "protocols/hu_protocol.h"
 #include "protocols/hu_protocol_driver.h"
 
@@ -8,6 +9,7 @@ void setUp_bagoo(void);
 void setUp_peugeot_407(void);
 
 void setUp(void) {
+    hal_can_set_silent(false);
     setUp_raise();
     setUp_hiworld();
     setUp_bagoo();
@@ -404,6 +406,9 @@ int main(void) {
     extern void test_can_sniffer_hard_30s_timeout_without_hu_stop(void);
     extern void test_can_sniffer_53_id_bsi_burst_and_noisy_stress(void);
     extern void test_can_sniffer_over_64_ids_tracks_late_0x0a4(void);
+    extern void test_fail_silent_qualification_and_fault_relock(void);
+    extern void test_peugeot_407_rd4_3s_disconnect_watchdog_aborts_21f_and_isotp(void);
+    extern void test_peugeot_407_hu_disconnect_fascia_3e5_and_sniffer_watchdog(void);
     RUN_TEST(test_can_sniffer_0xd0_start_stop_and_ack);
     RUN_TEST(test_can_sniffer_dedup_and_delta_trigger);
     RUN_TEST(test_can_sniffer_tx_logging_and_filter_bypass);
@@ -412,6 +417,9 @@ int main(void) {
     RUN_TEST(test_can_sniffer_hard_30s_timeout_without_hu_stop);
     RUN_TEST(test_can_sniffer_53_id_bsi_burst_and_noisy_stress);
     RUN_TEST(test_can_sniffer_over_64_ids_tracks_late_0x0a4);
+    RUN_TEST(test_fail_silent_qualification_and_fault_relock);
+    RUN_TEST(test_peugeot_407_rd4_3s_disconnect_watchdog_aborts_21f_and_isotp);
+    RUN_TEST(test_peugeot_407_hu_disconnect_fascia_3e5_and_sniffer_watchdog);
 
     return UNITY_END();
 }

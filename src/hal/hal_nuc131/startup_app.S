@@ -69,6 +69,23 @@ Reset_Handler:
     ldr r0, =_estack
     msr msp, r0
 
+    /* 0. Detach CAN0 peripheral from PD6/PD7 in SYS_GPD_MFP before driving GPIOs */
+    ldr r2, =0x50000100   /* SYS_REGWRPROT */
+    ldr r1, =0x59
+    str r1, [r2]
+    ldr r1, =0x16
+    str r1, [r2]
+    ldr r1, =0x88
+    str r1, [r2]
+    ldr r2, =0x5000003C   /* SYS_GPD_MFP */
+    ldr r1, [r2]
+    ldr r3, =0x000000C0   /* Clear PD7/PD6 multi-function bits [7:6] */
+    bics r1, r3
+    str r1, [r2]
+    ldr r2, =0x50000100
+    movs r1, #0
+    str r1, [r2]
+
     /* Silence buzzer, keep CAN transceiver in Standby (PC3=1), apply factory GPIO outputs:
      * PC_DOUT = 0x00cf, PC_PMD = 0x0000f045 (PC0=1, PC1=1, PC2=1, PC3=1 Standby, PC6=1, PC7=1)
      * PB_DOUT = 0x113f, PB_PMD = 0x43030ff4 (PB1=1 TX, PB3=1, PB12=1, PB15=0)
@@ -171,14 +188,36 @@ HardFault_Handler:
 SVC_Handler:
 PendSV_Handler:
 Default_Handler:
-    /* Fault Recovery: Immediately isolate CAN bus (PC3=1 Standby, PD7=1 Recessive),
-     * turn off all vehicle outputs (PA8/9/12/13=0), and trigger Cortex-M0 System Reset */
+    /* Fault Recovery: Double hardware CAN isolation (PC3=1 Standby, PD7=1 Push-Pull Recessive,
+     * detach CAN0 from PD6/PD7 in SYS_GPD_MFP), cut all vehicle outputs (PA8/9/12/13=0),
+     * and trigger Cortex-M0 System Reset */
     cpsid i
     ldr r2, =0x50004088   /* GPIOC_DOUT */
     ldr r1, =0x000000CF   /* PC3 = 1 (CAN Standby) */
     str r1, [r2]
+    ldr r2, =0x50004080   /* GPIOC_PMD */
+    ldr r1, =0x0000F045
+    str r1, [r2]
     ldr r2, =0x500040C8   /* GPIOD_DOUT */
-    ldr r1, =0x000000C0   /* PD7 = 1 (CAN_TX Recessive) */
+    ldr r1, =0x000000C0   /* PD7 = 1 (CAN_TX Recessive), PD6 = 1 */
+    str r1, [r2]
+    ldr r2, =0x500040C0   /* GPIOD_PMD */
+    ldr r1, =0x00007000   /* PD7 Push-Pull, PD6 Input */
+    str r1, [r2]
+    ldr r2, =0x50000100   /* SYS_REGWRPROT */
+    ldr r1, =0x59
+    str r1, [r2]
+    ldr r1, =0x16
+    str r1, [r2]
+    ldr r1, =0x88
+    str r1, [r2]
+    ldr r2, =0x5000003C   /* SYS_GPD_MFP */
+    ldr r1, [r2]
+    ldr r3, =0x000000C0
+    bics r1, r3
+    str r1, [r2]
+    ldr r2, =0x50000100
+    movs r1, #0
     str r1, [r2]
     ldr r2, =0x50004008   /* GPIOA_DOUT */
     ldr r1, =0x00004CFF   /* PA8/9/12/13 = 0 (ACC/ILL/BRAKE/REV OFF) */

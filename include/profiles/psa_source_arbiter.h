@@ -39,6 +39,7 @@ typedef struct {
 #define STALK_POST_CHANGE_SETTLE_MS 150  /* Wait 150 ms AFTER 0x165 changes before next press */
 
 void psa_source_arbiter_init(void);
+void psa_source_arbiter_abort_on_rd4_disconnect(void);
 void psa_source_arbiter_handle_hu_cmd(uint8_t subcmd, uint8_t param);
 void psa_source_arbiter_handle_f1_cmd(uint8_t type, uint8_t param);
 void psa_source_arbiter_handle_downlink_key(uint8_t key_code, uint8_t press_state);

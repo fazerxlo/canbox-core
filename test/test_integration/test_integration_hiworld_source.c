@@ -139,13 +139,19 @@ void test_integration_hiworld_rd4_audio_routing_spec(void) {
     can_router_init();
     psa_source_arbiter_init();
 
-    /* Wake bus */
+    /* Wake bus and establish RD4 presence on Tuner */
     can_frame_t frame_ign = {
         .id = 0x036,
         .dlc = 8,
         .data = { 0x0E, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 }
     };
+    can_frame_t frame_tuner_init = {
+        .id = 0x165,
+        .dlc = 4,
+        .data = { 0x80, 0x00, 0x10, 0x00 }
+    };
     can_router_process_can(&frame_ign);
+    can_router_process_can(&frame_tuner_init);
 
     /* Drain initial UART output */
     uint8_t rx_buf[128];
@@ -163,6 +169,14 @@ void test_integration_hiworld_rd4_audio_routing_spec(void) {
     can_frame_t frame_sent;
     TEST_ASSERT_TRUE(hal_can_native_get_last_sent_frame(&frame_sent));
     TEST_ASSERT_EQUAL_HEX32(0x21F, frame_sent.id);
+
+    /* Confirm AUX 1 settled on RD4 0x165 */
+    can_frame_t frame_aux1 = {
+        .id = 0x165,
+        .dlc = 4,
+        .data = { 0x80, 0x00, 0x40, 0x00 }
+    };
+    can_router_process_can(&frame_aux1);
 
     /* Verify UART responses: Universal ACK (0xFF, 0xAD) and Cmd 0x84 (AUX 1 0x40) */
     size_t rx_len = read_uart_output(rx_buf, sizeof(rx_buf));
@@ -197,13 +211,14 @@ void test_integration_hiworld_rd4_audio_routing_spec(void) {
      * 3. Downlink: Switch RD4 to Tuner (5A A5 02 AD 03 01 B3)
      * -------------------------------------------------------------------------- */
     hal_can_native_clear_sent_frame();
-    const uint8_t pkt_switch_tuner[] = { 0x5A, 0xA5, 0x02, 0xAD, 0x03, 0x01, 0xB3 };
+    const uint8_t pkt_switch_tuner[] = { 0x5A, 0xA5, 0x02, 0xAD, 03, 01, 0xB3 };
     for (size_t i = 0; i < sizeof(pkt_switch_tuner); i++) {
         can_router_process_uart_byte(pkt_switch_tuner[i]);
     }
 
     TEST_ASSERT_TRUE(hal_can_native_get_last_sent_frame(&frame_sent));
     TEST_ASSERT_EQUAL_HEX32(0x21F, frame_sent.id);
+    can_router_process_can(&frame_tuner_init);
 
     /* --------------------------------------------------------------------------
      * 4. Downlink: Switch RD4 to CD (5A A5 02 AD 03 02 B4)

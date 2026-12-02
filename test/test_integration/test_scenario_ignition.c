@@ -317,7 +317,7 @@ void test_scenario_sleeping_bus_blocks_can_tx_on_uart_activity(void) {
 void test_scenario_acc_power_lifecycle(void) {
     can_router_init();
     hal_can_native_clear_sent_frame();
-    vehicle_state_t *state = can_router_get_state();
+    const vehicle_state_t *state = can_router_get_state();
 
     const can_frame_t f_ign_off = {
         .id = 0x036, .dlc = 8,

@@ -25,12 +25,24 @@ void SysTick_Handler(void) {
     s_ticks_ms++;
 }
 
+static inline void nuc131_isolate_can_pins_immediate(void) {
+    PC->DOUT |= (1U << 3);
+    PD->DOUT |= (1U << 7);
+    PD->PMD = (PD->PMD & ~(GPIO_PMD_PMD7_Msk | GPIO_PMD_PMD6_Msk)) |
+              (GPIO_PMD_OUTPUT << GPIO_PMD_PMD7_Pos);
+    SYS_UnlockReg();
+    SYS->GPD_MFP &= ~(SYS_GPD_MFP_PD6_Msk | SYS_GPD_MFP_PD7_Msk);
+    SYS_LockReg();
+}
+
 void WDT_IRQHandler(void) {
+    nuc131_isolate_can_pins_immediate();
     WDT_CLEAR_TIMEOUT_INT_FLAG();
     WDT_CLEAR_TIMEOUT_WAKEUP_FLAG();
 }
 
 void BOD_IRQHandler(void) {
+    nuc131_isolate_can_pins_immediate();
     SYS_CLEAR_BOD_INT_FLAG();
 }
 
@@ -270,9 +282,10 @@ void hal_system_enter_deep_sleep(void) {
     /* 1. Turn off all discrete vehicle outputs (ACC PA8, ILL PA9, BRAKE PA12, REV PA13) */
     PA->DOUT &= ~((1U << 8) | (1U << 9) | (1U << 12) | (1U << 13));
 
-    /* 2. Put CAN transceiver in Standby (PC3 = HIGH) and abort any stuck CAN TX */
+    /* 2. Put CAN transceiver in Standby (PC3 = HIGH), latch C-CAN Silent Mode, and abort any stuck CAN TX */
     PC->DOUT |= (1U << 3);
     hal_can_abort_pending_tx();
+    hal_can_set_silent(true);
     CAN0->CON |= CAN_CON_DAR_Msk;
 
     /* Allow brief settling time after cutting PA8 (ACC) so Head Unit TX voltage decay
@@ -300,10 +313,14 @@ void hal_system_enter_deep_sleep(void) {
     CAN0->WU_STATUS = 0;
     CAN_ENABLE_WAKEUP(CAN0);
 
-    // Enable EXTI on PD6 (CAN_RX), PA0 (Ignition), and PB0 (UART0_RXD)
+    // Enable EXTI on PD6 (CAN_RX), PA0 (Ignition), and PB0 (UART0_RXD only when idle HIGH)
     GPIO_EnableInt(PD, 6, GPIO_INT_FALLING);
     GPIO_EnableInt(PA, 0, GPIO_INT_RISING);
-    GPIO_EnableInt(PB, 0, GPIO_INT_FALLING);
+    if ((PB->PIN & (1U << 0)) != 0U) {
+        GPIO_EnableInt(PB, 0, GPIO_INT_FALLING);
+    } else {
+        GPIO_DisableInt(PB, 0);
+    }
 
     // Clear all GPIO interrupt status flags and NVIC pending bits AFTER enabling EXTI
     // so no stale edge prior to sleep can falsely classify the wake source

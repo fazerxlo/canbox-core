@@ -23,8 +23,18 @@ static bool            s_bsi_alert_query_pending = false;
 static uint8_t         s_bsi_alert_query_timeout_ticks = 0;
 static vehicle_alert_item_t s_prev_alert_items[CANBOX_MAX_ACTIVE_ALERTS];
 static uint8_t         s_prev_alert_count = 0;
+#define CAN_SILENT_UNLOCK_VALID_FRAMES 2u
+#define RD4_LIVENESS_TIMEOUT_TICKS     30u
+#define SNIFFER_CAN_SILENCE_TICKS      50u
+#define SNIFFER_UART_SILENCE_TICKS     150u
+
 static uint16_t        s_can_inactivity_ticks = 0;
 static bool            s_can_bus_sleeping = false;
+static uint8_t         s_valid_can_rx_count = 0;
+static uint8_t         s_rd4_inactivity_ticks = 0;
+static uint8_t         s_sniffer_can_silence_ticks = 0;
+static uint8_t         s_sniffer_uart_silence_ticks = 0;
+static bool            s_sniffer_was_active = false;
 
 /* 256 bytes bitmask for 11-bit standard CAN IDs (0..2047): O(1) early rejection */
 static uint8_t         s_allowed_ids_bitmask[256];
@@ -93,6 +103,11 @@ void can_router_init(void) {
     memset(s_prev_alert_items, 0, sizeof(s_prev_alert_items));
     s_can_inactivity_ticks = 0;
     s_can_bus_sleeping = false;
+    s_valid_can_rx_count = 0;
+    s_rd4_inactivity_ticks = 0;
+    s_sniffer_can_silence_ticks = 0;
+    s_sniffer_uart_silence_ticks = 0;
+    s_sniffer_was_active = false;
     s_current_state.media.radio.source_mode = 0xFF;
     memset(s_current_state.media.radio.station_name, ' ', 8);
     s_current_state.media.radio.station_name[8] = '\0';
@@ -120,12 +135,28 @@ void can_router_process_can(const can_frame_t *frame) {
         s_can_bus_sleeping = false;
     }
     s_can_inactivity_ticks = 0;
+    s_sniffer_can_silence_ticks = 0;
 
     can_sniffer_on_can_frame(frame, false, hal_get_tick_ms());
 
-    // Reject extended (29-bit) or unmapped standard CAN IDs early (O(1) static bitmask)
-    if (frame->is_extended || !can_router_is_id_allowed(frame->id)) {
+    // Reject extended (29-bit), remote, malformed, or unmapped standard CAN IDs early (O(1) static bitmask)
+    if (frame->is_extended || frame->is_remote || frame->dlc > CAN_MAX_DLC || !can_router_is_id_allowed(frame->id)) {
         return;
+    }
+
+    // Unlock hardware Silent Mode -> Normal Mode only after >= 2 valid profile-allowed standard frames
+    if (hal_can_is_silent()) {
+        if (s_valid_can_rx_count < CAN_SILENT_UNLOCK_VALID_FRAMES) {
+            s_valid_can_rx_count++;
+        }
+        if (s_valid_can_rx_count >= CAN_SILENT_UNLOCK_VALID_FRAMES) {
+            hal_can_set_silent(false);
+        }
+    }
+
+    // Reset 3.0s RD4 0x165 liveness watchdog on valid non-zero 0x165 frames
+    if (frame->id == PSA_CAN_ID_ETAT_AUTORADIO && frame->dlc >= 1u && frame->data[0] != 0x00u) {
+        s_rd4_inactivity_ticks = 0;
     }
 
     vehicle_profile_process_frame(frame, &s_current_state);
@@ -703,20 +734,48 @@ void can_router_push_media_header(void) {
 }
 
 void can_router_process_uart_byte(uint8_t byte) {
+    s_sniffer_uart_silence_ticks = 0;
     hu_protocol_feed_byte(byte);
 }
 
 void can_router_periodic_100ms(void) {
     // While Sniffer Mode is active:
-    // 1. Hold ACC status ON (GPIO_PIN_HEADUNIT_POWER = true)
-    // 2. Prevent sleep / inactivity timeout
-    // 3. Suppress all non-essential background action and resync bursts
-    // 4. Send only heartbeat ping to keep HU link alive
+    // 1. Auto-stop sniffer if vehicle CAN is silent >= 5.0s OR HU UART is silent >= 15.0s
+    // 2. Hold ACC status ON (GPIO_PIN_HEADUNIT_POWER = true) while actively sniffing
+    // 3. Suppress non-essential background action and resync bursts
     if (can_sniffer_is_active()) {
-        s_can_inactivity_ticks = 0;
-        hal_gpio_write(GPIO_PIN_HEADUNIT_POWER, true);
-        hu_protocol_send_heartbeat();
-        return;
+        if (!s_sniffer_was_active) {
+            s_sniffer_was_active = true;
+            s_sniffer_can_silence_ticks = 0;
+            s_sniffer_uart_silence_ticks = 0;
+        }
+        if (s_sniffer_can_silence_ticks < 255u) {
+            s_sniffer_can_silence_ticks++;
+        }
+        if (s_sniffer_uart_silence_ticks < 255u) {
+            s_sniffer_uart_silence_ticks++;
+        }
+        if (s_sniffer_can_silence_ticks >= SNIFFER_CAN_SILENCE_TICKS ||
+            s_sniffer_uart_silence_ticks >= SNIFFER_UART_SILENCE_TICKS) {
+            bool can_was_silent = (s_sniffer_can_silence_ticks >= SNIFFER_CAN_SILENCE_TICKS);
+            can_sniffer_abort(hal_get_tick_ms());
+            if (can_was_silent) {
+                s_can_inactivity_ticks = 29u; /* Immediately trigger safe bus sleep below */
+            }
+        } else {
+            s_can_inactivity_ticks = 0;
+            hal_gpio_write(GPIO_PIN_HEADUNIT_POWER, true);
+            hu_protocol_send_heartbeat();
+            return;
+        }
+    }
+
+    if (s_sniffer_was_active) {
+        s_sniffer_was_active = false;
+        bool acc_active = (s_current_state.ignition_state == VEHICLE_IGNITION_ON ||
+                           s_current_state.ignition_state == VEHICLE_IGNITION_ACC);
+        hal_gpio_write(GPIO_PIN_HEADUNIT_POWER, acc_active);
+        s_last_sent_state.ignition_state = s_current_state.ignition_state;
     }
 
     // Bus Inactivity & Safe Sleep Watchdog (3.0s / 30 ticks of total CAN silence)
@@ -741,6 +800,9 @@ void can_router_periodic_100ms(void) {
             hal_gpio_write(GPIO_PIN_ILL_OUT, false);
             hal_gpio_write(GPIO_PIN_REVERSE_OUT, false);
             hal_gpio_write(GPIO_PIN_CAN_STBY, true); /* Silent/Standby mode */
+            s_valid_can_rx_count = 0;
+            s_rd4_inactivity_ticks = 0;
+            hal_can_set_silent(true);
             s_audio_sync_timer = 0;
             s_can_bus_sleeping = true;
         }
@@ -749,6 +811,36 @@ void can_router_periodic_100ms(void) {
     // When bus is sleeping, halt all periodic transmissions and heartbeats
     if (s_can_bus_sleeping) {
         return;
+    }
+
+    // RD4 3.0s (30 x 100ms) 0x165 liveness watchdog while CAN bus is awake
+    if (s_current_state.media.radio.present) {
+        if (++s_rd4_inactivity_ticks >= RD4_LIVENESS_TIMEOUT_TICKS) {
+            s_rd4_inactivity_ticks = 0;
+            s_current_state.media.radio.present = false;
+            s_current_state.media.radio.power_status = 0x00;
+            s_current_state.media.radio.source_mode = 0xFF;
+            s_current_state.media.radio.sleep = false;
+            psa_on_rd4_disconnect(&s_current_state);
+            psa_rd4_reset_isotp();
+            psa_source_arbiter_abort_on_rd4_disconnect();
+
+            bool acc_active = (s_current_state.ignition_state == VEHICLE_IGNITION_ON ||
+                               s_current_state.ignition_state == VEHICLE_IGNITION_ACC);
+            bool prev_acc   = (s_last_sent_state.ignition_state == VEHICLE_IGNITION_ON ||
+                               s_last_sent_state.ignition_state == VEHICLE_IGNITION_ACC);
+            if (acc_active != prev_acc) {
+                hal_gpio_write(GPIO_PIN_HEADUNIT_POWER, acc_active);
+                s_last_sent_state.ignition_state = s_current_state.ignition_state;
+            }
+
+            if (!can_sniffer_is_active()) {
+                hu_protocol_send_radio_state(&s_current_state.media.radio);
+                s_last_sent_state.media.radio = s_current_state.media.radio;
+            }
+        }
+    } else {
+        s_rd4_inactivity_ticks = 0;
     }
 
     // Periodic RD4 Source Arbiter tick (100ms)
@@ -925,4 +1017,9 @@ void can_router_notify_wake(void) {
         s_can_bus_sleeping = false;
     }
     s_can_inactivity_ticks = 0;
+}
+
+void can_router_notify_can_fault(void) {
+    s_valid_can_rx_count = 0;
+    hal_can_set_silent(true);
 }

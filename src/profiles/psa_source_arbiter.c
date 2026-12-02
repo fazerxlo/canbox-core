@@ -19,6 +19,16 @@ typedef enum {
 
 static psa_station_scroll_state_t s_scroll_state = STATION_LIST_SCROLL_IDLE;
 static bool s_fascia_key_active = false;
+static uint8_t s_fascia_key_hold_ticks = 0;
+static uint32_t s_fascia_key_press_ms = 0;
+
+static bool psa_source_arbiter_can_tx_rd4(void) {
+    if (can_router_is_bus_sleeping()) {
+        return false;
+    }
+    const vehicle_state_t *st = can_router_get_state();
+    return (st != NULL && st->media.radio.present);
+}
 
 void psa_source_arbiter_init(void) {
     memset(&s_arbiter, 0, sizeof(s_arbiter));
@@ -28,6 +38,21 @@ void psa_source_arbiter_init(void) {
     s_last_station_list_scroll_ms = 0;
     s_scroll_state = STATION_LIST_SCROLL_IDLE;
     s_fascia_key_active = false;
+    s_fascia_key_hold_ticks = 0;
+    s_fascia_key_press_ms = 0;
+}
+
+void psa_source_arbiter_abort_on_rd4_disconnect(void) {
+    s_arbiter.sync_state = SRC_SYNC_IDLE;
+    s_arbiter.actual_rd4_source = 0;
+    s_arbiter.reported_hu_source = 0;
+    s_arbiter.target_source = 0;
+    s_arbiter.last_pulse_source = 0;
+    s_arbiter.retry_count = 0;
+    s_arbiter.pending_station_list_trigger = false;
+    s_arbiter.user_override_non_hu = false;
+    s_scroll_state = STATION_LIST_SCROLL_IDLE;
+    s_target_reached_tick_ms = 0;
 }
 
 const psa_source_arbiter_t *psa_source_arbiter_get_context(void) {
@@ -73,7 +98,7 @@ static bool psa_rd4_is_source(uint8_t target_source, const vehicle_radio_t *radi
 }
 
 static void psa_source_arbiter_pulse_key(uint8_t key_mask) {
-    if (can_router_is_bus_sleeping()) {
+    if (!psa_source_arbiter_can_tx_rd4()) {
         return;
     }
     can_frame_t frame;
@@ -96,7 +121,7 @@ static void psa_source_arbiter_pulse_source(void) {
 }
 
 static void psa_source_arbiter_send_rotary_step(int8_t step) {
-    if (can_router_is_bus_sleeping()) return;
+    if (!psa_source_arbiter_can_tx_rd4()) return;
 
     if (step > 0) {
         s_stalk_rotary_cnt = (uint8_t)(s_stalk_rotary_cnt + 1);
@@ -115,7 +140,7 @@ static void psa_source_arbiter_send_rotary_step(int8_t step) {
 }
 
 static void psa_source_arbiter_execute_station_list_scroll(void) {
-    if (can_router_is_bus_sleeping()) {
+    if (!psa_source_arbiter_can_tx_rd4()) {
         return;
     }
     uint32_t now = hal_get_tick_ms();
@@ -266,6 +291,17 @@ void psa_source_arbiter_switch_source(uint8_t target_source) {
         }
     }
 
+    const vehicle_state_t *state = can_router_get_state();
+    if (state == NULL || !state->media.radio.present || can_router_is_bus_sleeping()) {
+        s_arbiter.sync_state = SRC_SYNC_IDLE;
+        s_arbiter.target_source = 0;
+        s_arbiter.retry_count = 0;
+        s_arbiter.reported_hu_source = target_source;
+        can_router_push_radio_and_media_state();
+        psa_source_arbiter_check_pending_station_list();
+        return;
+    }
+
     s_arbiter.target_source = target_source;
     s_arbiter.retry_count = 0;
     s_arbiter.sync_state = SRC_SYNC_WAIT_CONFIRM;
@@ -273,15 +309,6 @@ void psa_source_arbiter_switch_source(uint8_t target_source) {
     s_arbiter.state_timer_ms = hal_get_tick_ms();
 
     psa_source_arbiter_pulse_source();
-
-    const vehicle_state_t *state = can_router_get_state();
-    if (state == NULL || !state->media.radio.present) {
-        s_arbiter.sync_state = SRC_SYNC_IDLE;
-        s_arbiter.reported_hu_source = target_source;
-        can_router_push_radio_and_media_state();
-        psa_source_arbiter_check_pending_station_list();
-        return;
-    }
 
     s_arbiter.state_timer_ms = hal_get_tick_ms();
 }
@@ -330,7 +357,7 @@ static void psa_source_arbiter_select_preset(uint8_t target_preset) {
     if (target_preset < 1 || target_preset > 6) {
         return;
     }
-    if (can_router_is_bus_sleeping()) {
+    if (!psa_source_arbiter_can_tx_rd4()) {
         return;
     }
 
@@ -374,7 +401,7 @@ static void psa_source_arbiter_select_preset(uint8_t target_preset) {
 }
 
 void psa_source_arbiter_handle_f1_cmd(uint8_t type, uint8_t param) {
-    if (can_router_is_bus_sleeping()) {
+    if (!psa_source_arbiter_can_tx_rd4()) {
         return;
     }
 
@@ -434,6 +461,7 @@ void psa_source_arbiter_handle_downlink_key(uint8_t key_code, uint8_t press_stat
     if (press_state == 0) {
         if (s_fascia_key_active) {
             s_fascia_key_active = false;
+            s_fascia_key_hold_ticks = 0;
             psa_source_arbiter_send_fascia_3e5(0x00, 0x00, 0x00, 0x00);
         }
         return;
@@ -493,11 +521,25 @@ void psa_source_arbiter_handle_downlink_key(uint8_t key_code, uint8_t press_stat
     }
 
     s_fascia_key_active = true;
+    s_fascia_key_hold_ticks = 0;
+    s_fascia_key_press_ms = hal_get_tick_ms();
     psa_source_arbiter_send_fascia_3e5(b0, b1, b2, b5);
 }
 
 void psa_source_arbiter_tick_100ms(void) {
     uint32_t now = hal_get_tick_ms();
+
+    /* Stuck 0x3E5 fascia key watchdog: auto-release after 2000 ms (20 x 100ms ticks)
+     * if Android HU resets/freezes/unplugs before sending key-up. */
+    if (s_fascia_key_active) {
+        s_fascia_key_hold_ticks++;
+        if (s_fascia_key_hold_ticks >= 20u || (now - s_fascia_key_press_ms) >= 2000u) {
+            s_fascia_key_active = false;
+            s_fascia_key_hold_ticks = 0;
+            psa_source_arbiter_send_fascia_3e5(0x00, 0x00, 0x00, 0x00);
+        }
+    }
+
     if (s_arbiter.sync_state == SRC_SYNC_PHYSICAL_DEBOUNCE) {
         if ((now - s_arbiter.state_timer_ms) >= 800) {
             s_arbiter.reported_hu_source = s_arbiter.actual_rd4_source;
@@ -508,8 +550,16 @@ void psa_source_arbiter_tick_100ms(void) {
     } else if (s_arbiter.sync_state == SRC_SYNC_WAIT_CONFIRM) {
         if ((now - s_arbiter.state_timer_ms) >= PSA_RD4_WAIT_CONFIRM_TIMEOUT_MS) {
             const vehicle_state_t *st = can_router_get_state();
-            if (st != NULL && st->media.radio.present && s_arbiter.actual_rd4_source == 0) {
-                s_arbiter.state_timer_ms = now;
+            if (st == NULL || !st->media.radio.present) {
+                psa_source_arbiter_abort_on_rd4_disconnect();
+            } else if (s_arbiter.actual_rd4_source == 0) {
+                s_arbiter.retry_count++;
+                if (s_arbiter.retry_count >= PSA_RD4_MAX_SWITCH_RETRIES) {
+                    psa_source_arbiter_abort_on_rd4_disconnect();
+                    can_router_push_radio_and_media_state();
+                } else {
+                    s_arbiter.state_timer_ms = now;
+                }
             } else {
                 s_arbiter.retry_count++;
                 if (s_arbiter.retry_count >= PSA_RD4_MAX_SWITCH_RETRIES) {

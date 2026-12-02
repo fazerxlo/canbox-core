@@ -5,8 +5,8 @@
 #include "hal/hal_system.h"
 #include <string.h>
 
-static void psa_rd4_send_isotp_fc(uint32_t fc_can_id) {
-    if (can_router_is_bus_sleeping() || psa_car_config_is_mdf_present()) {
+static void psa_rd4_send_isotp_fc(const vehicle_radio_t *radio, uint32_t fc_can_id) {
+    if (!radio || !radio->present || can_router_is_bus_sleeping() || psa_car_config_is_mdf_present()) {
         return;
     }
     /* OEM EMF responds ~2 ms after First Frame completes */
@@ -195,12 +195,19 @@ void psa_rd4_media_init(vehicle_media_t *media, psa_isotp_rx_ctx_t *isotp) {
     memset(&s_rd4_list_isotp_ctx, 0, sizeof(s_rd4_list_isotp_ctx));
 }
 
+void psa_rd4_reset_isotp(void) {
+    s_transition_mute_counter = 0;
+    memset(&s_rd4_isotp_ctx, 0, sizeof(s_rd4_isotp_ctx));
+    memset(&s_rd4_list_isotp_ctx, 0, sizeof(s_rd4_list_isotp_ctx));
+}
+
 void psa_rd4_process_can_0x165(vehicle_radio_t *radio, const uint8_t *data, uint8_t dlc) {
     if (!radio || !data || dlc < 1) return;
 
     /* A completely zeroed frame (0x00 00 00 00) occurs during a transient warm reset of RD4
-     * MCU and must be ignored while radio is initializing. */
+     * MCU and must be ignored while radio is initializing, while clearing arbiter source. */
     if (data[0] == 0x00) {
+        psa_source_arbiter_process_can_0x165(0xFF, 0);
         return;
     }
 
@@ -551,8 +558,8 @@ psa_rd4_isotp_result_t psa_rd4_process_can_0x125_media(vehicle_media_t *media, p
         isotp->next_sn         = 1;
         isotp->active          = true;
 
-        /* Emulate MDF ISO-TP Flow Control (0x11F) when physical MDF is absent */
-        psa_rd4_send_isotp_fc(PSA_CAN_ID_EMF_FC_11F);
+        /* Emulate MDF ISO-TP Flow Control (0x11F) when physical MDF is absent and RD4 is present */
+        psa_rd4_send_isotp_fc(&media->radio, PSA_CAN_ID_EMF_FC_11F);
         return PSA_RD4_ISOTP_NONE;
     }
 
@@ -696,8 +703,8 @@ psa_rd4_isotp_result_t psa_rd4_process_can_0x0a4_media(vehicle_media_t *media, p
         isotp->next_sn         = 1;
         isotp->active          = true;
 
-        /* Emulate MDF ISO-TP Flow Control (0x09F) when physical MDF is absent */
-        psa_rd4_send_isotp_fc(PSA_CAN_ID_EMF_FC_09F);
+        /* Emulate MDF ISO-TP Flow Control (0x09F) when physical MDF is absent and RD4 is present */
+        psa_rd4_send_isotp_fc(&media->radio, PSA_CAN_ID_EMF_FC_09F);
         return PSA_RD4_ISOTP_NONE;
     }
 

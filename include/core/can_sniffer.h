@@ -45,6 +45,12 @@ void can_sniffer_start(uint8_t mode, uint8_t duration_s, uint32_t now_ms);
 void can_sniffer_stop(uint32_t now_ms);
 
 /**
+ * @brief Immediately abort an active sniffer session to IDLE (fail-safe on CAN/HU loss).
+ * @param now_ms Current system timestamp in milliseconds.
+ */
+void can_sniffer_abort(uint32_t now_ms);
+
+/**
  * @brief Returns true if sniffer is currently active or flushing summary.
  */
 bool can_sniffer_is_active(void);

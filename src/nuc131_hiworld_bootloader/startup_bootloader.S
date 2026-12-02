@@ -205,9 +205,34 @@ Reset_Handler:
     .globl Default_Handler
     .type Default_Handler, %function
 Default_Handler:
+    /* Double hardware CAN isolation on any fault/WDT/BOD/NMI before System Reset */
     cpsid i
     ldr r2, =0x50004088   /* GPIOC_DOUT: PC3=1 CAN Standby */
     ldr r1, =0x000000CF
+    str r1, [r2]
+    ldr r2, =0x50004080   /* GPIOC_PMD */
+    ldr r1, =0x0000F045
+    str r1, [r2]
+    ldr r2, =0x500040C8   /* GPIOD_DOUT: PD7=1 Recessive, PD6=1 */
+    ldr r1, =0x000000C0
+    str r1, [r2]
+    ldr r2, =0x500040C0   /* GPIOD_PMD: PD7 Push-Pull, PD6 Input */
+    ldr r1, =0x00007000
+    str r1, [r2]
+    ldr r2, =0x50000100   /* SYS_REGWRPROT */
+    ldr r1, =0x59
+    str r1, [r2]
+    ldr r1, =0x16
+    str r1, [r2]
+    ldr r1, =0x88
+    str r1, [r2]
+    ldr r2, =0x5000003C   /* SYS_GPD_MFP: clear bits [7:6] */
+    ldr r1, [r2]
+    ldr r3, =0x000000C0
+    bics r1, r3
+    str r1, [r2]
+    ldr r2, =0x50000100
+    movs r1, #0
     str r1, [r2]
     ldr r2, =0x50004008   /* GPIOA_DOUT: PA8/9/12/13=0 OFF */
     ldr r1, =0x00004CFF

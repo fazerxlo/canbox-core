@@ -8,9 +8,19 @@
 
 static can_frame_t s_rx_storage[CAN_RX_RING_SIZE];
 static ring_buffer_t s_can_rx_rb;
+static volatile bool s_can_silent = true;
+
+void hal_can_set_silent(bool silent) {
+    s_can_silent = silent;
+}
+
+bool hal_can_is_silent(void) {
+    return s_can_silent;
+}
 
 hal_status_t hal_can_init(can_baudrate_t baudrate) {
     ring_buffer_init(&s_can_rx_rb, s_rx_storage, sizeof(can_frame_t), CAN_RX_RING_SIZE);
+    s_can_silent = true;
 
     // Peripheral Clocks
     LL_APB2_GRP1_EnableClock(LL_APB2_GRP1_PERIPH_GPIOA);
@@ -83,6 +93,7 @@ void hal_can_set_tx_hook(hal_can_tx_hook_t hook) {
 
 hal_status_t hal_can_send(const can_frame_t *frame) {
     if (!frame) return HAL_STATUS_ERROR;
+    if (s_can_silent) return HAL_STATUS_BUSY;
 
     if (s_can_tx_hook) {
         s_can_tx_hook(frame);

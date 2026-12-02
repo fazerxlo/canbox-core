@@ -163,6 +163,12 @@ When the Canbox stops responding and ST-Link is connected, **always capture full
   # Verify deep-sleep entry + 10x transient wake glitch rejection (requires silent CAN bus):
   python3 tools/nuc131_diag.py --test-sleep-glitch
   ```
+* **NUC131 Critical SWD MMIO Addresses (Use `0x40180000` for `CAN0`, NOT `0x400A0000`):**
+  - `CAN0_BASE = 0x40180000`: `CON` (`+0x00`: `INIT=bit0`, `IE=bit1`, `EIE=bit3`, `CCE=bit6`, `TEST=bit7`), `STATUS` (`+0x04`: `LEC=[2:0]`, `EPASS=bit5`, `EWARN=bit6`, `BOFF=bit7`), `ERR` (`+0x08`: `TEC=[7:0]`, `REC=[14:8]`), `BTIME` (`+0x0C`: `0x2B97`), `TEST` (`+0x14`: `SILENT=bit3`), `IF[0]` (`CREQ=+0x20`, `CMASK=+0x24`, `ARB1=+0x30`, `ARB2=+0x34`, `MCON=+0x38`, `DATA=+0x3C..0x48`), `TXREQ1` (`+0x100`).
+  - Isolation & Config: `SYS_GPD_MFP = 0x5000003C` (`bits [7:6]`), `SYS_REGWRPROT = 0x50000100`, `GPIOC_DOUT = 0x50004088` (`PC.3` Standby), `GPIOD_DOUT = 0x500040C8` (`PD.7` CAN_TX), `USER_CONFIG0 = 0x00300000` (`0xFF2FFFFF` for 2.7V BOR, unlocked).
+  - **C-CAN & Bootloader Timing Gotchas:** (1) Wait `>= 0.7 s` after `reset run` (past ~500 ms bootloader window) before reading/writing `CAN0` MMIO; (2) `BTIME` requires two separate writes (`CON |= INIT`, *then* `CON |= CCE`); (3) preserve `IE|EIE` (`0x0B`, never `0x09`) when testing `INIT` recovery; (4) never toggle `TEST.SILENT` mid-frame without `INIT` (causes self-inflicted `LEC=5` `Bit0Error`).
+  - **FMC `USER_CONFIG0` (`0x00300000`):** Always `reset halt` before FMC ISP reads/writes (`PWR_DOWN_EN=1` gates ISP clocks in deep sleep), and trigger chip reset (`mww 0x50000008 0x01`) after writing `CONFIG0` so `SYS->BODCR` (`0x50000018` = `0x038B`) reloads fuses.
+  - **Host Python & `can0` Pre-Check:** System `/usr/bin/python3` (3.13) lacks `pkg_resources` for `python-can`; always use `../psa-can-lab/.venv/bin/python` (or stdlib `socket.AF_CAN` `struct.pack("<IB3x8s", ...)`), and verify `ps -ef | grep -E "slcand|SavvyCAN"` has only 1 `slcand` instance.
 * **Physical BSI Pre-Sleep Gotcha (`PHASE_VIE = 0x02`):** Even when workbench Ignition is OFF, if the Physical BSI still has `+12V` battery power, injecting **any** CAN frame (`cansend`) on `can0` wakes the BSI into a ~45-second `0x036` (`0E 00 00 0F 02 00 00 A0`) pre-sleep broadcast. Always run `python3 tools/nuc131_diag.py --test-sleep-glitch` **before** injecting CAN wake frames on `can0`.
 * **Flash Bootloader (`0x0000`, only if requested):**
   ```bash
@@ -174,6 +180,15 @@ When the Canbox stops responding and ST-Link is connected, **always capture full
 # Pre-verify Smali (<1s) + Build + Sign + ADB Install (restarts com.qf.vehicle):
 ../QF_Canbus_system/tools/build_and_deploy.sh
 ```
+
+### 5.3 Bench-Only ST-Link Pre-Car Fail-Silent Qualification Matrix
+ST-Link is connected **only on the bench** (alongside `can0` via `/dev/ttyCANShield` and `/dev/ttyRealCanbox`), never in the car. When qualifying Comfort CAN safety/power/recovery changes before in-car installation, verify all 6 scenarios on real silicon (`TEC == 0` throughout):
+1. **S1 — Cold Boot Alone (`can0` silent):** `reset run` $\rightarrow$ `CAN0->TEST.SILENT == 1`, `TXREQ1 == 0`, `TEC == 0`, zero frames on `can0`, then `PC.3 == 1` + deep sleep (`PWR_DOWN_EN`) after `3.0 s`.
+2. **S2 — HU-First, Hot-Plugged RD4 While Key-OFF:** Parked BSI (`0x036`/`0x0F6` OFF) + HU `0x24`, then inject RD4 cold-boot `0x165` (`power=1`) $\rightarrow$ `s_rd4_manual_acc == 0`, `PA8 (ACC) == 0`, zero Virtual MDF TX (`0x167`/`0x15B`/`0x0DF`); then verify `0x165` idle $\to$ powered wakes `PA8 == 1`.
+3. **S3 — RD4 Stop / Disconnect / Warm-Reset Mid-Drive:** BSI `IGN=ON` + active `0x165`, start source switch, then stop `0x165` (and test `165#00000000` + silence) $\rightarrow$ after `3.0 s`, `radio.present == 0`, arbiter returns to `IDLE` with zero further `0x21F` TX, `0x84` reports OFF, `TEC == 0`.
+4. **S4 — HU Reboot / Freeze / Unplug:** Verify `>5 s` `0x24` gaps never reset `CAN0` (`TEC == 0`); held `0x3E5` key auto-releases after `2.0 s`; active sniffer auto-stops on UART/CAN silence and enters deep sleep (`PA8 == 0`, `PC.3 == 1`).
+5. **S5 — CANbox Reset / `BOFF` Under Live `can0`:** Trigger `reset run`, `Default_Handler` fault reset, and `BOFF` (`0x0B` `INIT|IE|EIE`) recovery while BSI traffic runs $\rightarrow$ recovers via `SILENT == 1` first, unlocks `SILENT == 0` cleanly after 2 valid BSI frames with zero corrupted `can0` frames.
+6. **S6 — Detach SWD & Standalone `can0` SVT Sign-Off:** Stop OpenOCD (`python3 tools/nuc131_diag.py --stop-openocd`) and run `../psa-can-lab/.venv/bin/python ../psa-can-lab/svt/run_svt.py --interface can0 --dut opencanbox_hiworld -s handshake_link,power_management,audio,source_arbiter,base_bsi_core,sniffer --persist-baseline`.
 
 ---
 

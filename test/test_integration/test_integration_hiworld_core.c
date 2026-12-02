@@ -1077,6 +1077,8 @@ void test_integration_hiworld_cmd_0x6a_query_handler(void) {
 
 void test_integration_hiworld_injection_gate(void) {
     hu_protocol_set_active(HU_PROTOCOL_HIWORLD);
+    can_frame_t f_rd4 = { .id = 0x165, .dlc = 4, .data = { 0xC8, 0xA0, 0x10, 0x00 } };
+    can_router_process_can(&f_rd4);
     uint8_t rx_buf[128];
     read_uart_output(rx_buf, sizeof(rx_buf));
 

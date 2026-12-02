@@ -74,9 +74,11 @@ function slcan_start {
 
     usb_ttl=$(basename "${usb_ttl_path}")
 
-    sudo slcan_attach -f -s4 -o "${usb_ttl_path}"
-    sudo slcand -o -c -f -s4 -S 1000000 "${usb_ttl}" can0  
-    sudo ip link set dev can0 up
+    stty -F "${usb_ttl_path}" 1000000 -hupcl raw -echo
+    sleep 1.8
+    sudo slcand -o -c -f -s4 -S 1000000 "${usb_ttl}" can0
+    sleep 0.2
+    sudo ip link set dev can0 up txqueuelen 1000
 }
 
 

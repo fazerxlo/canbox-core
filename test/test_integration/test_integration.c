@@ -11,6 +11,7 @@
 static int s_slave_fd = -1;
 
 void setUp(void) {
+    hal_can_set_silent(false);
     hal_uart_init(UART_BAUD_38400);
     can_router_init();
     // Default to Raise protocol for base tests

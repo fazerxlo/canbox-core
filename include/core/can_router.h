@@ -328,6 +328,7 @@ bool can_router_query_alert_journal(void);
 bool can_router_set_car_config(uint8_t cmd_id, uint8_t setting_id, uint8_t value);
 bool can_router_is_bus_sleeping(void);
 void can_router_notify_wake(void);
+void can_router_notify_can_fault(void);
 void can_router_push_radio_and_media_state(void);
 void can_router_trigger_full_state_push(void);
 void can_router_push_central_settings(void);

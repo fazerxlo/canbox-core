@@ -7,8 +7,18 @@
 #define CAN_RX_PIN GPIO_NUM_4
 
 static bool s_twai_installed = false;
+static bool s_can_silent = true;
+
+void hal_can_set_silent(bool silent) {
+    s_can_silent = silent;
+}
+
+bool hal_can_is_silent(void) {
+    return s_can_silent;
+}
 
 hal_status_t hal_can_init(can_baudrate_t baudrate) {
+    s_can_silent = true;
     if (s_twai_installed) {
         twai_stop();
         twai_driver_uninstall();
@@ -75,6 +85,9 @@ void hal_can_set_tx_hook(hal_can_tx_hook_t hook) {
 hal_status_t hal_can_send(const can_frame_t *frame) {
     if (!s_twai_installed || !frame) {
         return HAL_STATUS_ERROR;
+    }
+    if (s_can_silent) {
+        return HAL_STATUS_BUSY;
     }
 
     if (s_can_tx_hook) {

@@ -19,8 +19,9 @@ static ring_buffer_t s_can_rx_rb;
 /* Shared with hal_system_nuc131.c so ISR flag clearing before WFI return never loses CAN wake state */
 volatile bool g_nuc131_can_woke_flag = false;
 
-/* Throttled Bus-Off recovery state */
+/* Throttled Bus-Off recovery state & Hardware Silent Mode latch */
 static volatile bool s_bus_off_pending = false;
+static volatile bool s_can_silent = true;
 static uint32_t s_last_boff_recovery_ms = 0;
 
 // Function implemented in Nuvoton CAN BSP driver
@@ -56,9 +57,65 @@ void hal_can_abort_pending_tx(void) {
     }
 }
 
+/* Never toggle CAN_TEST_SILENT_Msk mid-frame without INIT mode: forcing SILENT=1 while
+ * C-CAN shifts a dominant 0 bit drives CAN_TX recessive and induces LEC=5 (Bit0Error) -> BOFF. */
+void hal_can_set_silent(bool silent) {
+    if (silent) {
+        hal_can_abort_pending_tx();
+    }
+
+    uint32_t irq_was_enabled = NVIC->ISER[0] & (1U << CAN0_IRQn);
+    NVIC_DisableIRQ(CAN0_IRQn);
+
+    s_can_silent = silent;
+    bool hw_silent = ((CAN0->CON & CAN_CON_TEST_Msk) != 0u) &&
+                     ((CAN0->TEST & CAN_TEST_SILENT_Msk) != 0u);
+    if (hw_silent != silent) {
+        bool was_init = (CAN0->CON & CAN_CON_INIT_Msk) != 0u;
+        if (!was_init) {
+            CAN_EnterInitMode(CAN0);
+        }
+        if (silent) {
+            CAN0->CON |= CAN_CON_TEST_Msk;
+            CAN0->TEST |= CAN_TEST_SILENT_Msk;
+        } else {
+            CAN0->CON |= CAN_CON_TEST_Msk;
+            CAN0->TEST &= ~CAN_TEST_SILENT_Msk;
+            CAN0->CON &= ~CAN_CON_TEST_Msk;
+        }
+        if (!was_init) {
+            CAN_LeaveInitMode(CAN0);
+        }
+    }
+
+    if (irq_was_enabled != 0U) {
+        NVIC_EnableIRQ(CAN0_IRQn);
+    }
+}
+
+bool hal_can_is_silent(void) {
+    return s_can_silent ||
+           (((CAN0->CON & CAN_CON_TEST_Msk) != 0u) && ((CAN0->TEST & CAN_TEST_SILENT_Msk) != 0u));
+}
+
+/* On EPASS (TEC >= 128), C-CAN hardware already suppresses all Active Error Frames
+ * (sending only 6 recessive Passive Error bits). Only abort TX and re-lock Silent Mode
+ * on Bus-Off (BOFF) so transient EPASS never self-locks normal TX recovery. */
+static void hal_can_handle_fault_status(uint32_t sts) {
+    if ((sts & CAN_STATUS_BOFF_Msk) != 0u) {
+        if (((CAN0->CON & CAN_CON_INIT_Msk) != 0u || !hal_can_is_silent()) && !s_bus_off_pending) {
+            s_bus_off_pending = true;
+            hal_can_abort_pending_tx();
+            hal_can_set_silent(true);
+            can_router_notify_can_fault();
+        }
+    }
+}
+
 hal_status_t hal_can_init(can_baudrate_t baudrate) {
     ring_buffer_init(&s_can_rx_rb, s_rx_storage, sizeof(can_frame_t), NUC_CAN_RX_RING_SIZE);
     s_bus_off_pending = false;
+    s_can_silent = true;
     s_last_boff_recovery_ms = 0;
 
     /* Save CAN transceiver Standby state (PC.3), force Standby (HIGH), and drive PD.7
@@ -82,7 +139,7 @@ hal_status_t hal_can_init(can_baudrate_t baudrate) {
     // Reset the CAN module
     SYS_ResetModule(CAN0_RST);
 
-    // Directly configure CAN bit timing (bypassing dynamic CAN_Open loop)
+    // Directly configure CAN bit timing and enter Silent Mode BEFORE leaving Init Mode
     CAN_EnterInitMode(CAN0);
     if (baudrate == CAN_BAUD_125K) {
         // 48 MHz PCLK: 125.000 kbps, 81.25% sample point, SJW=3 tq (BRP=23, TSEG1=11, TSEG2=2, SJW=2)
@@ -97,6 +154,7 @@ hal_status_t hal_can_init(can_baudrate_t baudrate) {
         CAN0->BTIME = 0x2B97;
         CAN0->BRPE  = 0;
     }
+    hal_can_set_silent(true);
     CAN_LeaveInitMode(CAN0);
 
     /* Restore PC.3 only after CAN0 has left Init mode */
@@ -135,8 +193,11 @@ hal_status_t hal_can_set_filters(const can_filter_t *filters, uint8_t count) {
 hal_status_t hal_can_send(const can_frame_t *frame) {
     if (!frame) return HAL_STATUS_ERROR;
 
-    /* Refuse to queue TX frames while CAN transceiver is in Standby (PC.3 HIGH) */
-    if ((PC->DOUT & (1U << 3)) != 0U) {
+    hal_can_handle_fault_status(CAN0->STATUS);
+
+    /* Refuse to queue TX frames while CAN transceiver is in Standby (PC.3 HIGH)
+     * or while C-CAN is in Silent Mode (guaranteed zero dominant ACK/error/TX bits). */
+    if ((PC->DOUT & (1U << 3)) != 0U || hal_can_is_silent()) {
         return HAL_STATUS_BUSY;
     }
 
@@ -151,10 +212,11 @@ hal_status_t hal_can_send(const can_frame_t *frame) {
             s_last_boff_recovery_ms = now;
             s_bus_off_pending = false;
             hal_can_abort_pending_tx();
+            hal_can_set_silent(true);
+            can_router_notify_can_fault();
             CAN_LeaveInitMode(CAN0);
-        } else {
-            return HAL_STATUS_BUSY;
         }
+        return HAL_STATUS_BUSY;
     }
 
     uint8_t dlc = frame->dlc & 0x0Fu;
@@ -211,13 +273,17 @@ hal_status_t hal_can_send(const can_frame_t *frame) {
 hal_status_t hal_can_receive(can_frame_t *frame) {
     if (!frame) return HAL_STATUS_ERROR;
 
-    /* Also service pending Bus-Off recovery in RX polling path if no TX is occurring */
+    hal_can_handle_fault_status(CAN0->STATUS);
+
+    /* Also service pending Bus-Off recovery in RX polling path (recovering into Silent Mode) */
     if (s_bus_off_pending || (CAN0->CON & CAN_CON_INIT_Msk)) {
         uint32_t now = hal_get_tick_ms();
         if ((now - s_last_boff_recovery_ms) >= 200u) {
             s_last_boff_recovery_ms = now;
             s_bus_off_pending = false;
             hal_can_abort_pending_tx();
+            hal_can_set_silent(true);
+            can_router_notify_can_fault();
             CAN_LeaveInitMode(CAN0);
         }
     }
@@ -232,16 +298,15 @@ void CAN0_IRQHandler(void) {
         g_nuc131_can_woke_flag = true;
     }
 
+    hal_can_handle_fault_status(CAN0->STATUS);
+
     /* Drain all pending interrupt sources in a loop so back-to-back FIFO objects are never stranded */
     uint32_t u32IIDRstatus;
     uint8_t max_iter = 36u;
     while (((u32IIDRstatus = CAN0->IIDR) != 0u) && max_iter--) {
         if (u32IIDRstatus == 0x8000u) {
             uint32_t sts = CAN0->STATUS;
-            if (sts & CAN_STATUS_BOFF_Msk) {
-                /* Defer Bus-Off recovery to rate-limited main-loop check to prevent ISR storm on shorted bus */
-                s_bus_off_pending = true;
-            }
+            hal_can_handle_fault_status(sts);
         } else if (u32IIDRstatus <= 32u) {
             uint8_t obj_idx = (uint8_t)(u32IIDRstatus - 1u);
             if (obj_idx >= CAN_RX_OBJ_START) {
