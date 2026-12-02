@@ -18,6 +18,7 @@ static volatile uint32_t s_ticks_ms = 0;
 
 /* Shared with hal_can_nuc131.c and latched by ISRs if an interrupt fires during the post-wake listen window */
 extern volatile bool g_nuc131_can_woke_flag;
+extern void hal_can_abort_pending_tx(void);
 static volatile bool s_irq_woke_by_can = false;
 
 void SysTick_Handler(void) {
@@ -271,6 +272,7 @@ void hal_system_enter_deep_sleep(void) {
 
     /* 2. Put CAN transceiver in Standby (PC3 = HIGH) and abort any stuck CAN TX */
     PC->DOUT |= (1U << 3);
+    hal_can_abort_pending_tx();
     CAN0->CON |= CAN_CON_DAR_Msk;
 
     /* Allow brief settling time after cutting PA8 (ACC) so Head Unit TX voltage decay

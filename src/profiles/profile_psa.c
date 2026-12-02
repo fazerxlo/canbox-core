@@ -136,11 +136,18 @@ static void psa_decode_wheel_keys_0x128(const can_frame_t *frame, vehicle_state_
 
 static bool s_prev_ignition_on = false;
 static bool s_rd4_prev_powered = false;
+static bool s_rd4_seen_idle    = false;
 static bool s_rd4_manual_acc   = false;
 
 static inline void psa_update_derived_power_state(vehicle_state_t *state) {
     bool rd4_present = psa_rd4_is_connected(&state->media.radio);
     bool rd4_powered = rd4_present && psa_rd4_is_powered(&state->media.radio) && !state->media.radio.sleep;
+
+    if (!rd4_present) {
+        s_rd4_seen_idle = false;
+    } else if (!rd4_powered) {
+        s_rd4_seen_idle = true;
+    }
 
     // 1. Economy Mode has absolute authority -> Force OFF immediately
     if (state->economy_mode) {
@@ -162,8 +169,8 @@ static inline void psa_update_derived_power_state(vehicle_state_t *state) {
 
         // RD4 accessory handling while parked
         if (rd4_present) {
-            if (!s_rd4_prev_powered && rd4_powered) {
-                // Rising edge: User explicitly pushed RD4 power knob while key is OFF
+            if (s_rd4_seen_idle && !s_rd4_prev_powered && rd4_powered) {
+                // Rising edge after observed idle: User explicitly pushed RD4 power knob while key is OFF
                 s_rd4_manual_acc = true;
             } else if (!rd4_powered) {
                 // User pushed RD4 power knob to turn off, or RD4 entered sleep
@@ -336,6 +343,13 @@ static const profile_can_rule_t s_psa_rules[] = {
     { PSA_CAN_ID_MDF_DIAG_525,       psa_decode_mdf_presence_profile },
 };
 
+static void psa_on_bus_sleep(void) {
+    s_prev_ignition_on = false;
+    s_rd4_prev_powered = false;
+    s_rd4_seen_idle    = false;
+    s_rd4_manual_acc   = false;
+}
+
 static void psa_init(void) {
     s_reverse_from_0f6 = false;
     s_reverse_from_036 = false;
@@ -343,6 +357,7 @@ static void psa_init(void) {
     s_ignition_from_0f6 = false;
     s_prev_ignition_on = false;
     s_rd4_prev_powered = false;
+    s_rd4_seen_idle    = false;
     s_rd4_manual_acc   = false;
     psa_stalk_init(NULL);
     psa_console_init(NULL);
@@ -391,6 +406,7 @@ const vehicle_profile_t g_profile_psa = {
     .rules          = s_psa_rules,
     .rule_count     = sizeof(s_psa_rules) / sizeof(s_psa_rules[0]),
     .init           = psa_init,
+    .on_bus_sleep   = psa_on_bus_sleep,
     .reset_trip     = psa_reset_trip,
     .query_alerts   = psa_query_alerts,
     .set_car_config = psa_set_car_config

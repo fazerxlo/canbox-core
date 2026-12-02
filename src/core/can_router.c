@@ -724,12 +724,19 @@ void can_router_periodic_100ms(void) {
         s_can_inactivity_ticks = 30; /* Clamp */
         if (!s_can_bus_sleeping) {
             s_current_state.ignition_on = false;
+            s_current_state.media.radio.present = false;
             s_current_state.media.radio.power_status = 0x00;
             s_current_state.media.radio.source_mode = 0xFF;
             s_current_state.media.radio.sleep = false;
             s_current_state.economy_mode = false;
             s_current_state.ignition_state = VEHICLE_IGNITION_OFF;
             s_last_sent_state.ignition_state = VEHICLE_IGNITION_OFF;
+            {
+                const vehicle_profile_t *prof = vehicle_profile_get_active();
+                if (prof && prof->on_bus_sleep) {
+                    prof->on_bus_sleep();
+                }
+            }
             hal_gpio_write(GPIO_PIN_HEADUNIT_POWER, false);
             hal_gpio_write(GPIO_PIN_ILL_OUT, false);
             hal_gpio_write(GPIO_PIN_REVERSE_OUT, false);

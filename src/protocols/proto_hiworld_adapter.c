@@ -194,9 +194,9 @@ hiworld_connection_ctx_t *proto_hiworld_get_connection_ctx(void) {
 static void on_can_config_callback(uint8_t car_model_id, uint32_t baud_rate) {
     (void)car_model_id;
     (void)baud_rate;
-    /* Lock CAN controller to 125 kbps for PSA CAN2004 Comfort bus safety so a
-     * misconfigured 500 kbps Head Unit profile can never emit active error frames. */
-    hal_can_init(CAN_BAUD_125K);
+    /* CAN0 is initialized once at boot to 125 kbps for PSA CAN2004 Comfort bus safety.
+     * Do NOT call hal_can_init(CAN_BAUD_125K) again on HU 0x24 handshakes or >4.5s
+     * heartbeat gaps, avoiding mid-bus CAN0_RST / GPD_MFP glitches while active. */
 }
 
 static void on_hiworld_packet_received(const hiworld_packet_t *packet) {

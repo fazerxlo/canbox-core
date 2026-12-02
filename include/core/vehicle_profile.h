@@ -32,6 +32,7 @@ typedef struct {
     const profile_can_rule_t  *rules;
     uint8_t                    rule_count;
     void                     (*init)(void);
+    void                     (*on_bus_sleep)(void);
     bool                     (*reset_trip)(uint8_t trip_index);
     bool                     (*query_alerts)(void);
     bool                     (*set_car_config)(uint8_t cmd_id, uint8_t setting_id, uint8_t value, vehicle_config_t *cfg);

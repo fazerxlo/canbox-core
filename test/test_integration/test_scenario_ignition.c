@@ -565,3 +565,70 @@ void test_scenario_zero_can_tx_when_ignition_and_radio_off(void) {
             "Zero CAN frames may be transmitted while Economy mode is active");
     }
 }
+
+void test_scenario_rd4_cold_hotplug_vs_parked_power_knob(void) {
+    hu_protocol_set_active(HU_PROTOCOL_HIWORLD);
+    can_router_init();
+    hal_can_native_clear_sent_frame();
+    can_frame_t sent_frame;
+
+    const vehicle_state_t *state = can_router_get_state();
+
+    const can_frame_t f_0f6_ign_off = {
+        .id = 0x0F6, .dlc = 8,
+        .data = { 0x80, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x20 }
+    };
+    const can_frame_t f_036_awake = {
+        .id = 0x036, .dlc = 8,
+        .data = { 0x0E, 0x00, 0x00, 0x0F, 0x01, 0x00, 0x00, 0xA0 }
+    };
+    const can_frame_t f_rd4_on = {
+        .id = 0x165, .dlc = 4,
+        .data = { 0xC8, 0xA0, 0x10, 0x00 }
+    };
+    const can_frame_t f_rd4_idle = {
+        .id = 0x165, .dlc = 4,
+        .data = { 0x48, 0xA0, 0x00, 0x00 }
+    };
+
+    // 1. Cold RD4 hot-plug while Key OFF (never observed idle first):
+    //    Must stay VEHICLE_IGNITION_OFF and emit zero Virtual MDF CAN TX.
+    can_router_process_can(&f_0f6_ign_off);
+    can_router_process_can(&f_036_awake);
+    can_router_process_can(&f_rd4_on);
+    TEST_ASSERT_EQUAL_UINT8_MESSAGE(VEHICLE_IGNITION_OFF, state->ignition_state,
+        "Cold-plugged RD4 boot 0x165 must not falsely latch VEHICLE_IGNITION_ACC");
+    TEST_ASSERT_FALSE(hal_gpio_read(GPIO_PIN_HEADUNIT_POWER));
+
+    for (int tick = 0; tick < 10; tick++) {
+        can_router_process_can(&f_036_awake);
+        can_router_process_can(&f_rd4_on);
+        can_router_periodic_100ms();
+        TEST_ASSERT_FALSE_MESSAGE(hal_can_native_get_last_sent_frame(&sent_frame),
+            "No Virtual MDF CAN TX allowed after cold RD4 hot-plug while Key OFF");
+    }
+
+    // 2. Normal parked power-knob press: RD4 observed idle -> powered -> ACC
+    can_router_process_can(&f_rd4_idle);
+    TEST_ASSERT_EQUAL_UINT8(VEHICLE_IGNITION_OFF, state->ignition_state);
+    TEST_ASSERT_FALSE(hal_gpio_read(GPIO_PIN_HEADUNIT_POWER));
+
+    can_router_process_can(&f_rd4_on);
+    TEST_ASSERT_EQUAL_UINT8_MESSAGE(VEHICLE_IGNITION_ACC, state->ignition_state,
+        "Parked RD4 power-knob press (idle -> powered) must latch VEHICLE_IGNITION_ACC");
+    TEST_ASSERT_TRUE(hal_gpio_read(GPIO_PIN_HEADUNIT_POWER));
+
+    // 3. Bus sleep resets idle-tracking state so a fresh cold RD4 plug-in stays OFF
+    for (int tick = 0; tick < 35; tick++) {
+        can_router_periodic_100ms();
+    }
+    TEST_ASSERT_TRUE(can_router_is_bus_sleeping());
+    TEST_ASSERT_EQUAL_UINT8(VEHICLE_IGNITION_OFF, state->ignition_state);
+
+    can_router_process_can(&f_0f6_ign_off);
+    can_router_process_can(&f_036_awake);
+    can_router_process_can(&f_rd4_on);
+    TEST_ASSERT_EQUAL_UINT8_MESSAGE(VEHICLE_IGNITION_OFF, state->ignition_state,
+        "After bus sleep, cold-plugged RD4 0x165 must not latch ACC until idle is observed");
+    TEST_ASSERT_FALSE(hal_gpio_read(GPIO_PIN_HEADUNIT_POWER));
+}

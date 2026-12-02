@@ -34,10 +34,39 @@ static inline void can_wait_if(CAN_T *can, uint8_t iface) {
     while ((can->IF[iface & 1].CREQ & CAN_IF_CREQ_BUSY_Msk) && --timeout);
 }
 
+/* Abort any pending TX message objects (0..5) via IF[0] with CAN0_IRQn masked.
+ * Clears MSGVAL, TXRQST, NEWDAT, and INTPND so stale frames never hammer a recovering bus. */
+void hal_can_abort_pending_tx(void) {
+    uint32_t irq_was_enabled = NVIC->ISER[0] & (1U << CAN0_IRQn);
+    NVIC_DisableIRQ(CAN0_IRQn);
+
+    for (uint8_t obj = CAN_TX_OBJ_START; obj <= CAN_TX_OBJ_END; obj++) {
+        can_wait_if(CAN0, 0);
+        CAN0->IF[0].CMASK = CAN_IF_CMASK_WRRD_Msk | CAN_IF_CMASK_ARB_Msk |
+                            CAN_IF_CMASK_CONTROL_Msk;
+        CAN0->IF[0].ARB1  = 0u;
+        CAN0->IF[0].ARB2  = 0u; /* MSGVAL = 0 */
+        CAN0->IF[0].MCON  = 0u; /* TXRQST = 0, NEWDAT = 0, INTPND = 0 */
+        CAN0->IF[0].CREQ  = 1u + obj;
+        can_wait_if(CAN0, 0);
+    }
+
+    if (irq_was_enabled != 0U) {
+        NVIC_EnableIRQ(CAN0_IRQn);
+    }
+}
+
 hal_status_t hal_can_init(can_baudrate_t baudrate) {
     ring_buffer_init(&s_can_rx_rb, s_rx_storage, sizeof(can_frame_t), NUC_CAN_RX_RING_SIZE);
     s_bus_off_pending = false;
     s_last_boff_recovery_ms = 0;
+
+    /* Save CAN transceiver Standby state (PC.3), force Standby (HIGH), and drive PD.7
+     * recessive HIGH before modifying GPD_MFP or resetting CAN0 to prevent bus glitches. */
+    uint32_t prev_can_stby = PC->DOUT & (1U << 3);
+    PC->DOUT |= (1U << 3);
+    PD->DOUT |= (1U << 7);
+    GPIO_SetMode(PD, BIT7, GPIO_PMD_OUTPUT);
 
     SYS_UnlockReg();
 
@@ -56,19 +85,24 @@ hal_status_t hal_can_init(can_baudrate_t baudrate) {
     // Directly configure CAN bit timing (bypassing dynamic CAN_Open loop)
     CAN_EnterInitMode(CAN0);
     if (baudrate == CAN_BAUD_125K) {
-        // 48 MHz PCLK: 125 kbps, 81.25% sample point
-        CAN0->BTIME = 0x2B17;
+        // 48 MHz PCLK: 125.000 kbps, 81.25% sample point, SJW=3 tq (BRP=23, TSEG1=11, TSEG2=2, SJW=2)
+        CAN0->BTIME = 0x2B97;
         CAN0->BRPE  = 0;
     } else if (baudrate == CAN_BAUD_500K) {
         // 48 MHz PCLK: 500 kbps, 81.25% sample point: tsegall=16, BRP=6, TSEG1=12, TSEG2=3
         CAN0->BTIME = 0x2B05;
         CAN0->BRPE  = 0;
     } else {
-        // Default / 125 kbps
-        CAN0->BTIME = 0x2B17;
+        // Default / 125 kbps with SJW=3 tq for internal HIRC RC clock tolerance
+        CAN0->BTIME = 0x2B97;
         CAN0->BRPE  = 0;
     }
     CAN_LeaveInitMode(CAN0);
+
+    /* Restore PC.3 only after CAN0 has left Init mode */
+    if (prev_can_stby == 0U) {
+        PC->DOUT &= ~(1U << 3);
+    }
 
     // Set RX message objects (6..31) as a hardware FIFO to accept standard frames
     for (uint8_t i = CAN_RX_OBJ_START; i <= CAN_RX_OBJ_END; i++) {
@@ -101,6 +135,11 @@ hal_status_t hal_can_set_filters(const can_filter_t *filters, uint8_t count) {
 hal_status_t hal_can_send(const can_frame_t *frame) {
     if (!frame) return HAL_STATUS_ERROR;
 
+    /* Refuse to queue TX frames while CAN transceiver is in Standby (PC.3 HIGH) */
+    if ((PC->DOUT & (1U << 3)) != 0U) {
+        return HAL_STATUS_BUSY;
+    }
+
     if (s_can_tx_hook) {
         s_can_tx_hook(frame);
     }
@@ -111,6 +150,7 @@ hal_status_t hal_can_send(const can_frame_t *frame) {
         if ((now - s_last_boff_recovery_ms) >= 200u) {
             s_last_boff_recovery_ms = now;
             s_bus_off_pending = false;
+            hal_can_abort_pending_tx();
             CAN_LeaveInitMode(CAN0);
         } else {
             return HAL_STATUS_BUSY;
@@ -177,6 +217,7 @@ hal_status_t hal_can_receive(can_frame_t *frame) {
         if ((now - s_last_boff_recovery_ms) >= 200u) {
             s_last_boff_recovery_ms = now;
             s_bus_off_pending = false;
+            hal_can_abort_pending_tx();
             CAN_LeaveInitMode(CAN0);
         }
     }
