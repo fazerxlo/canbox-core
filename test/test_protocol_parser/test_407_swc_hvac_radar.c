@@ -533,13 +533,13 @@ void test_peugeot_407_radar_hiworld_vector_1_obstacle_rear_center(void) {
     vehicle_radar_t radar;
     memset(&radar, 0, sizeof(radar));
 
-    // Vector 1: Native CAN 0x0E1 Obstacle Rear Center (B0=0x98: Rear=4 Active, Front=6 Idle)
-    // cansend vcan0 0E1#98403F04202600
-    const uint8_t can_0e1[] = { 0x98, 0x40, 0x3F, 0x04, 0x20, 0x26, 0x00 };
+    // Vector 1: Native CAN 0x0E1 Obstacle Rear & Front (B0=0x90: Rear=4 Active, Front=4 Active)
+    // cansend vcan0 0E1#90403F04202600
+    const uint8_t can_0e1[] = { 0x90, 0x40, 0x3F, 0x04, 0x20, 0x26, 0x00 };
     psa_radar_process_can_0x0e1(&radar, can_0e1, sizeof(can_0e1));
 
     TEST_ASSERT_TRUE(radar.rear_active);
-    TEST_ASSERT_FALSE(radar.front_active);
+    TEST_ASSERT_TRUE(radar.front_active);
     TEST_ASSERT_TRUE(radar.display_active);
 
     // Verify builder directly
@@ -630,13 +630,13 @@ void test_peugeot_407_radar_inactive_sentinel_clearing(void) {
     radar.rear_left_outer = 1;
     radar.rear_left_center = 2;
 
-    // Sentinel: d[3]=0xFC, d[4]=0xFC, d[5]=0xFE (active B0=0x98, all zones clear)
-    const uint8_t can_sentinel[] = { 0x98, 0x00, 0x3F, 0xFC, 0xFC, 0xFE, 0x00 };
-    psa_radar_process_can_0x0e1(&radar, can_sentinel, sizeof(can_sentinel));
-
-    TEST_ASSERT_FALSE(radar.rear_active);
+    // 1. Active Rear + Popup ON, all zones clear (98 00 3F FC FC FE 00):
+    // RT4 keeps rear_active=true, display_active=true, and all 8 slots clear (0xFF).
+    const uint8_t can_clear_popup[] = { 0x98, 0x00, 0x3F, 0xFC, 0xFC, 0xFE, 0x00 };
+    psa_radar_process_can_0x0e1(&radar, can_clear_popup, sizeof(can_clear_popup));
+    TEST_ASSERT_TRUE(radar.rear_active);
     TEST_ASSERT_FALSE(radar.front_active);
-    TEST_ASSERT_FALSE(radar.display_active);
+    TEST_ASSERT_TRUE(radar.display_active);
     TEST_ASSERT_EQUAL_HEX8(PSA_RADAR_DIST_INACTIVE, radar.rear_left_outer);
     TEST_ASSERT_EQUAL_HEX8(PSA_RADAR_DIST_INACTIVE, radar.rear_left_center);
     TEST_ASSERT_EQUAL_HEX8(PSA_RADAR_DIST_INACTIVE, radar.rear_right_center);
@@ -645,5 +645,45 @@ void test_peugeot_407_radar_inactive_sentinel_clearing(void) {
     TEST_ASSERT_EQUAL_HEX8(PSA_RADAR_DIST_INACTIVE, radar.front_left_center);
     TEST_ASSERT_EQUAL_HEX8(PSA_RADAR_DIST_INACTIVE, radar.front_right_center);
     TEST_ASSERT_EQUAL_HEX8(PSA_RADAR_DIST_INACTIVE, radar.front_right_outer);
+
+    // 2. Real 11-17-55.csniff Left-only beep (98 50 00 0C FC FE 00): RL=0 (STOP), RC=3, RR=7 (clear)
+    const uint8_t can_left_obs[] = { 0x98, 0x50, 0x00, 0x0C, 0xFC, 0xFE, 0x00 };
+    psa_radar_process_can_0x0e1(&radar, can_left_obs, sizeof(can_left_obs));
+    TEST_ASSERT_TRUE(radar.rear_active);
+    TEST_ASSERT_FALSE(radar.front_active);
+    TEST_ASSERT_TRUE(radar.display_active);
+    TEST_ASSERT_EQUAL_HEX8(0x00, radar.rear_left_outer);
+    TEST_ASSERT_EQUAL_HEX8(0x03, radar.rear_left_center);
+    TEST_ASSERT_EQUAL_HEX8(0x03, radar.rear_right_center);
+    TEST_ASSERT_EQUAL_HEX8(PSA_RADAR_DIST_INACTIVE, radar.rear_right_outer);
+    TEST_ASSERT_EQUAL_HEX8(PSA_RADAR_DIST_INACTIVE, radar.front_left_outer);
+
+    // 3. Per-side gating: Rear active (B0=0x98), non-7 front bits must stay gated at 0xFF
+    const uint8_t can_rear_only_leak[] = { 0x98, 0x50, 0x00, 0x0C, 0xE0, 0x02, 0x00 };
+    psa_radar_process_can_0x0e1(&radar, can_rear_only_leak, sizeof(can_rear_only_leak));
+    TEST_ASSERT_EQUAL_HEX8(0x00, radar.rear_left_outer);
+    TEST_ASSERT_EQUAL_HEX8(0x03, radar.rear_left_center);
+    TEST_ASSERT_EQUAL_HEX8(PSA_RADAR_DIST_INACTIVE, radar.front_left_outer);
+    TEST_ASSERT_EQUAL_HEX8(PSA_RADAR_DIST_INACTIVE, radar.front_left_center);
+    TEST_ASSERT_EQUAL_HEX8(PSA_RADAR_DIST_INACTIVE, radar.front_right_center);
+    TEST_ASSERT_EQUAL_HEX8(PSA_RADAR_DIST_INACTIVE, radar.front_right_outer);
+
+    // 4. Standby reverse exit with B5[1]=1 and stale B3=0x0C (11-17-55 @ 11180 ms: B8 50 00 0C FC FE 00)
+    const uint8_t can_standby_stale[] = { 0xB8, 0x50, 0x00, 0x0C, 0xFC, 0xFE, 0x00 };
+    psa_radar_process_can_0x0e1(&radar, can_standby_stale, sizeof(can_standby_stale));
+    TEST_ASSERT_FALSE(radar.rear_active);
+    TEST_ASSERT_FALSE(radar.front_active);
+    TEST_ASSERT_FALSE(radar.display_active);
+    TEST_ASSERT_EQUAL_HEX8(PSA_RADAR_DIST_INACTIVE, radar.rear_left_outer);
+    TEST_ASSERT_EQUAL_HEX8(PSA_RADAR_DIST_INACTIVE, radar.rear_left_center);
+
+    // 5. Active Rear with B5[1]=0 (popup hidden, 98 00 3F FC FC FC 00): rear_active stays true, display_active=false
+    const uint8_t can_popup_hidden[] = { 0x98, 0x00, 0x3F, 0xFC, 0xFC, 0xFC, 0x00 };
+    psa_radar_process_can_0x0e1(&radar, can_popup_hidden, sizeof(can_popup_hidden));
+    TEST_ASSERT_TRUE(radar.rear_active);
+    TEST_ASSERT_FALSE(radar.front_active);
+    TEST_ASSERT_FALSE(radar.display_active);
+    TEST_ASSERT_EQUAL_HEX8(PSA_RADAR_DIST_INACTIVE, radar.rear_left_outer);
+    TEST_ASSERT_EQUAL_HEX8(PSA_RADAR_DIST_INACTIVE, radar.rear_left_center);
 }
 

@@ -462,20 +462,19 @@ void psa_radar_process_can_0x0e1(vehicle_radar_t *radar, const uint8_t *data, ui
     if (!radar || !data || dlc < 6) return;
 
     /* RT4 SW 8.31 mmi_alerts.out (C_ParkingMMI::UpdateParkingStatus):
-     * B0[7:5] = Rear AAS status (4=Active, 5=Standby, 6=Idle/Off, 3=Fault, 1=Inhibited)
+     * B0[7:5] = Rear AAS status  (4=Active, 5=Standby, 6=Idle/Off, 3=Fault, 1=Inhibited)
      * B0[4:2] = Front AAS status (4=Active, 5=Standby, 6=Idle/Off, 1=Fault)
      * B1..B2  = Audio chime (speaker/zone/enable/duration/pause), NOT active flags
-     * B3..B5  = 6x3-bit visual zones (0=closest/STOP..6=far, 7=clear) + B5[1]=popup */
-    uint8_t rear_status  = (data[0] >> 5) & 0x07;
-    uint8_t front_status = (data[0] >> 2) & 0x07;
-    radar->rear_active    = (rear_status == 4);
-    radar->front_active   = (front_status == 4);
-    radar->system_fault   = (rear_status == 3) || (front_status == 1);
-    radar->display_active = (data[5] & 0x02) ? true : false;
+     * B5[1]   = Graphic popup request; display_active iff B5[1]==1 && (rear_active || front_active)
+     * B3..B5  = 6x3-bit visual zones (0=closest/STOP..6=far, 7=clear), gated per side on B0 status */
+    uint8_t rear_status  = (data[0] >> 5) & 0x07U;
+    uint8_t front_status = (data[0] >> 2) & 0x07U;
+    radar->rear_active    = (rear_status == 4U);
+    radar->front_active   = (front_status == 4U);
+    radar->system_fault   = (rear_status == 3U) || (front_status == 1U);
+    radar->display_active = ((data[5] & 0x02U) != 0U) && (radar->rear_active || radar->front_active);
 
-    bool is_inactive_sentinel = (data[3] == 0xFC && data[4] == 0xFC && (data[5] == 0xFC || data[5] == 0xFE));
-
-    if (is_inactive_sentinel || (!radar->display_active && !radar->rear_active && !radar->front_active)) {
+    if (!radar->display_active) {
         radar->rear_left_outer    = PSA_RADAR_DIST_INACTIVE;
         radar->rear_left_center   = PSA_RADAR_DIST_INACTIVE;
         radar->rear_right_center  = PSA_RADAR_DIST_INACTIVE;
@@ -484,28 +483,36 @@ void psa_radar_process_can_0x0e1(vehicle_radar_t *radar, const uint8_t *data, ui
         radar->front_left_center  = PSA_RADAR_DIST_INACTIVE;
         radar->front_right_center = PSA_RADAR_DIST_INACTIVE;
         radar->front_right_outer  = PSA_RADAR_DIST_INACTIVE;
-        if (is_inactive_sentinel) {
-            radar->rear_active    = false;
-            radar->front_active   = false;
-            radar->display_active = false;
-        }
     } else {
-        uint8_t rl = (data[3] >> 5) & 0x07;
-        uint8_t rc = (data[3] >> 2) & 0x07;
-        uint8_t rr = (data[4] >> 5) & 0x07;
-        uint8_t fl = (data[4] >> 2) & 0x07;
-        uint8_t fc = (data[5] >> 5) & 0x07;
-        uint8_t fr = (data[5] >> 2) & 0x07;
+        if (radar->rear_active) {
+            uint8_t rl = (data[3] >> 5) & 0x07U;
+            uint8_t rc = (data[3] >> 2) & 0x07U;
+            uint8_t rr = (data[4] >> 5) & 0x07U;
+            radar->rear_left_outer   = psa_radar_map_zone(rl);
+            radar->rear_left_center  = psa_radar_map_zone(rc);
+            radar->rear_right_center = psa_radar_map_zone(rc);
+            radar->rear_right_outer  = psa_radar_map_zone(rr);
+        } else {
+            radar->rear_left_outer   = PSA_RADAR_DIST_INACTIVE;
+            radar->rear_left_center  = PSA_RADAR_DIST_INACTIVE;
+            radar->rear_right_center = PSA_RADAR_DIST_INACTIVE;
+            radar->rear_right_outer  = PSA_RADAR_DIST_INACTIVE;
+        }
 
-        radar->rear_left_outer    = psa_radar_map_zone(rl);
-        radar->rear_left_center   = psa_radar_map_zone(rc);
-        radar->rear_right_center  = psa_radar_map_zone(rc);
-        radar->rear_right_outer   = psa_radar_map_zone(rr);
-
-        radar->front_left_outer   = psa_radar_map_zone(fl);
-        radar->front_left_center  = psa_radar_map_zone(fc);
-        radar->front_right_center = psa_radar_map_zone(fc);
-        radar->front_right_outer  = psa_radar_map_zone(fr);
+        if (radar->front_active) {
+            uint8_t fl = (data[4] >> 2) & 0x07U;
+            uint8_t fc = (data[5] >> 5) & 0x07U;
+            uint8_t fr = (data[5] >> 2) & 0x07U;
+            radar->front_left_outer   = psa_radar_map_zone(fl);
+            radar->front_left_center  = psa_radar_map_zone(fc);
+            radar->front_right_center = psa_radar_map_zone(fc);
+            radar->front_right_outer  = psa_radar_map_zone(fr);
+        } else {
+            radar->front_left_outer   = PSA_RADAR_DIST_INACTIVE;
+            radar->front_left_center  = PSA_RADAR_DIST_INACTIVE;
+            radar->front_right_center = PSA_RADAR_DIST_INACTIVE;
+            radar->front_right_outer  = PSA_RADAR_DIST_INACTIVE;
+        }
     }
     radar->valid = true;
 }

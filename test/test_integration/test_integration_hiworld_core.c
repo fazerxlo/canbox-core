@@ -629,12 +629,12 @@ void test_integration_hiworld_downlink_trip_reset_pipeline(void) {
 void test_integration_hiworld_radar_pipeline(void) {
     hu_protocol_set_active(HU_PROTOCOL_HIWORLD);
 
-    // 1. Inject Vector 1: Native CAN 0x0E1 Obstacle (B0=0x98: Rear=4 Active, Front=6 Idle)
-    // cansend vcan0 0E1#98403F04202600
+    // 1. Inject Vector 1: Native CAN 0x0E1 Obstacle (B0=0x90: Rear=4 Active, Front=4 Active)
+    // cansend vcan0 0E1#90403F04202600
     can_frame_t frame_0e1 = {
         .id = 0x0E1,
         .dlc = 7,
-        .data = { 0x98, 0x40, 0x3F, 0x04, 0x20, 0x26, 0x00 }
+        .data = { 0x90, 0x40, 0x3F, 0x04, 0x20, 0x26, 0x00 }
     };
     can_router_process_can(&frame_0e1);
 
