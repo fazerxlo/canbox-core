@@ -442,17 +442,37 @@ static bool rd_feed(uint32_t id, uint8_t dlc, const uint8_t *d) {
 void test_peugeot_407_rear_defrost_detection(void) {
     can_router_init();
 
-    /* 0x1D0: Byte 0 Bit 6 (0x40) verified on Peugeot 407 workbench (0x29 idle -> 0x69 active, DLC 7) */
-    const uint8_t h_on[]  = { 0x69, 0x80, 0x07, 0x11, 0x20, 0x00, 0x0B };
-    const uint8_t h_off[] = { 0x29, 0x80, 0x07, 0x11, 0x20, 0x00, 0x0B };
-    const uint8_t h_old[] = { 0x29, 0x80, 0x07, 0x11, 0x40, 0x00, 0x0B }; /* Byte 4 bit 6 is vent mode, not rear defrost */
-    TEST_ASSERT_TRUE(rd_feed(0x1D0, 7, h_on));
-    TEST_ASSERT_FALSE(rd_feed(0x1D0, 7, h_off));
-    TEST_ASSERT_FALSE(rd_feed(0x1D0, 7, h_old));
+    /* Momentary toggle pulses on 0x1D0 B0[6] (48->08) and 0x1E3 B1[3] (38->30) MUST NOT
+     * latch or clear rear_defrost (DEF-02: real-car 18-47-01 / 11-00-07 captures). */
+    const uint8_t d1d0_pulse[] = { 0x48, 0x00, 0x00, 0x00, 0x00, 0x0B, 0x0B };
+    const uint8_t d1d0_idle[]  = { 0x08, 0x00, 0x00, 0x00, 0x00, 0x0B, 0x0B };
+    const uint8_t d1e3_pulse[] = { 0x1C, 0x38, 0x0B, 0x0B, 0x00, 0x00, 0x02 };
+    const uint8_t d1e3_idle[]  = { 0x1C, 0x30, 0x0B, 0x0B, 0x00, 0x00, 0x02 };
+    TEST_ASSERT_FALSE(rd_feed(0x1D0, 7, d1d0_pulse));
+    TEST_ASSERT_FALSE(rd_feed(0x1E3, 7, d1e3_pulse));
 
-    /* 0x1E3: Byte 1 Bit 3 (0x08) verified on Peugeot 407 workbench */
-    const uint8_t e_on[]  = { 0x01, 0x08, 0x00, 0x0B, 0x10, 0x10, 0x07 };
-    TEST_ASSERT_TRUE(rd_feed(0x1E3, 7, e_on));
+    /* Fallback latched source: 0x12D B6[6] (0x40: ...98 idle <-> ...D8 active) when 0x227 absent */
+    const uint8_t d12d_on[]  = { 0x00, 0x32, 0x32, 0x00, 0x00, 0x00, 0xD8, 0x80 };
+    const uint8_t d12d_off[] = { 0x00, 0x32, 0x32, 0x00, 0x00, 0x00, 0x98, 0x80 };
+    TEST_ASSERT_TRUE(rd_feed(0x12D, 8, d12d_on));
+    /* Momentary 0x1D0 / 0x1E3 drop after ~1s MUST NOT clear latched rear_defrost */
+    TEST_ASSERT_TRUE(rd_feed(0x1D0, 7, d1d0_idle));
+    TEST_ASSERT_TRUE(rd_feed(0x1E3, 7, d1e3_idle));
+    TEST_ASSERT_FALSE(rd_feed(0x12D, 8, d12d_off));
+
+    /* Primary latched source: 0x227 B1[2] (0x04: 00 00 10 00 <-> 00 04 10 00) */
+    const uint8_t d227_on[]  = { 0x00, 0x04, 0x10, 0x00 };
+    const uint8_t d227_off[] = { 0x00, 0x00, 0x10, 0x00 };
+    TEST_ASSERT_TRUE(rd_feed(0x227, 4, d227_on));
+    /* Momentary 0x1D0 / 0x1E3 idle frames MUST NOT clear latched rear_defrost */
+    TEST_ASSERT_TRUE(rd_feed(0x1D0, 7, d1d0_idle));
+    TEST_ASSERT_TRUE(rd_feed(0x1E3, 7, d1e3_idle));
+    /* Once 0x227 is observed, stale 0x12D cannot overwrite or flicker rear_defrost */
+    TEST_ASSERT_TRUE(rd_feed(0x12D, 8, d12d_off));
+    /* Turning OFF via 0x227 clears rear_defrost; subsequent OFF-press pulses MUST NOT re-set it */
+    TEST_ASSERT_FALSE(rd_feed(0x227, 4, d227_off));
+    TEST_ASSERT_FALSE(rd_feed(0x1D0, 7, d1d0_pulse));
+    TEST_ASSERT_FALSE(rd_feed(0x1E3, 7, d1e3_pulse));
 }
 
 void test_peugeot_407_hvac_0x1e3_full_decoding(void) {

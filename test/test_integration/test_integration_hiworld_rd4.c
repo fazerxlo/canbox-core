@@ -876,12 +876,12 @@ void test_integration_hiworld_0x31_always_12_bytes_after_0x98_cd_text_burst(void
     hu_protocol_send_cd_text(&cd_text);
 
     /* 3. Immediately follow with real-car 0x1D0 frame (08 00 00 00 00 0B 0B),
-     *    a rear-defrost toggle on 0x1D0 (48 ... -> triggers 0x31), and a 0x6A 0x31 query */
+     *    a latched rear-defrost toggle on 0x227 (00 04 10 00 -> triggers 0x31), and a 0x6A 0x31 query */
     can_frame_t f_1d0_off = { .id = 0x1D0, .dlc = 7, .data = { 0x08, 0x00, 0x00, 0x00, 0x00, 0x0B, 0x0B } };
     can_router_process_can(&f_1d0_off);
 
-    can_frame_t f_1d0_on = { .id = 0x1D0, .dlc = 7, .data = { 0x48, 0x00, 0x00, 0x00, 0x00, 0x0B, 0x0B } };
-    can_router_process_can(&f_1d0_on);
+    can_frame_t f_227_on = { .id = 0x227, .dlc = 4, .data = { 0x00, 0x04, 0x10, 0x00 } };
+    can_router_process_can(&f_227_on);
 
     const uint8_t q_clim[] = { 0x5A, 0xA5, 0x01, 0x6A, 0x31, 0x9B };
     for (size_t i = 0; i < sizeof(q_clim); i++) {

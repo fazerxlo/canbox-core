@@ -12,12 +12,13 @@
 
 # 1. Functional Domain & Architecture Overview
 
-The Peugeot 407 automatic climate control system drives three CAN frames on the PSA Comfort CAN bus:
-- **`0x1E3` (Climate EMF / Display Status, 100 ms):** Broadcast by the Climate ECU (`MSG_ETAT_CLIMAV_EMF`). In accordance with the RT4 Demand-vs-Status rule (`Fp_Network_CAN.out` / `mmi_airc.out`), **`0x1E3` is the sole authoritative source** for all HVAC UI presentation (power, A/C compressor state, dual/mono mode, blower fan speed bars, zone temperature setpoints, airflow distribution, recirculation/AQS intake, and front max defrost).
-- **`0x1D0` (Climate Panel Demand, 100 ms):** Sent by the physical fascia panel (`MSG_CDE_CLIMAV`, DLC 7) when a user adjusts controls, or injected by the CAN adapter on downlink (`Cmd 0x3B` / `0x7D`). Because panel demands can be refused or clamped by the Climate ECU (e.g. in Battery Economy mode or when refrigerant pressure is missing on a bench), `0x1D0` is **never** used to overwrite HVAC display state; only **Rear Window Defrost** (Byte 0 Bit 6, `0x40`) is extracted from `0x1D0`.
-- **`0x12D` (Climate Compressor State, 100 ms):** Carries compressor clutch state (`0x80` = engaged, `0x00` = off).
+The Peugeot 407 automatic climate control system drives four CAN frames on the PSA Comfort CAN bus:
+- **`0x1E3` (Climate EMF / Display Status, 100 ms):** Broadcast by the Climate ECU (`MSG_ETAT_CLIMAV_EMF`). In accordance with the RT4 Demand-vs-Status rule (`Fp_Network_CAN.out` / `mmi_airc.out`), **`0x1E3` is the sole authoritative source** for all HVAC UI presentation (power, A/C compressor state, dual/mono mode, blower fan speed bars, zone temperature setpoints, airflow distribution, recirculation/AQS intake, and front max defrost). Byte 1 Bit 3 (`0x08`) is only a ~210–300 ms momentary rear-defrost button pulse and is ignored.
+- **`0x1D0` (Climate Panel Demand, 100 ms):** Sent by the physical fascia panel (`MSG_CDE_CLIMAV`, DLC 7) when a user adjusts controls, or injected by the CAN adapter on downlink (`Cmd 0x3B` / `0x7D`). Because panel demands can be refused or clamped by the Climate ECU (and Byte 0 Bit 6 `0x40` is only a ~820–930 ms momentary toggle pulse on both ON and OFF presses), `0x1D0` is **never** used to overwrite HVAC display state or `rear_defrost`.
+- **`0x227` (BSI Switch Bank LEDs, DLC 4):** Primary latched authority for **Rear Window Defrost** (`Byte 1 Bit 2`, `0x04`: `00 00 10 00` OFF ↔ `00 04 10 00` ON).
+- **`0x12D` (BSI Climate Status, DLC 8, 100 ms):** Carries compressor clutch state (`0x80` = engaged, `0x00` = off) and fallback latched **Rear Window Defrost** (`Byte 6 Bit 6`, `0x40`: `...98` OFF ↔ `...D8` ON) used only when `0x227` has not been observed.
 
-The CAN adapter decodes `0x1E3` (plus `rear_defrost` from `0x1D0` and `outdoor_temp_raw` from `0x0F6` Byte 6 `T_EXT_FILT`) into standardized Hiworld HVAC frames (`Cmd 0x31`) and accepts touchscreen overrides (`Cmd 0x3B` / `0x7D`) to inject corresponding `0x1D0` demand frames back to the vehicle.
+The CAN adapter decodes `0x1E3` (plus latched `rear_defrost` from `0x227` / `0x12D` fallback and `outdoor_temp_raw` from `0x0F6` Byte 6 `T_EXT_FILT`) into standardized Hiworld HVAC frames (`Cmd 0x31`) and accepts touchscreen overrides (`Cmd 0x3B` / `0x7D`) to inject corresponding `0x1D0` demand frames back to the vehicle.
 
 ---
 
@@ -114,8 +115,18 @@ The CAN adapter decodes `0x1E3` (plus `rear_defrost` from `0x1D0` and `outdoor_t
 | 1 | `EVAPORATOR_TEMP` | raw − 40 °C; `0x32` = 10 °C (default bench value) |
 | 2 | `BLOWER_VOLTAGE` | raw × 0.1 V; `0x32` = 5.0 V (default bench value) |
 | 3–4 | `REFRIGERANT_PRESS` | raw × 0.1 bar |
-| 5–6 | Reserved | `0x00 0x00` |
+| 5 | Reserved | `0x00` |
+| 6 | `REAR_DEFROST_LATCHED` | Bit 6 (`0x40`): `1` = rear window heater active (`...D8`), `0` = off (`...98`). Fallback when `0x227` is absent. |
 | 7 | `FLAGS` | `0x80` = climate loop authorized |
+
+### 2.6 BSI Switch Bank LED Frame (`0x227`)
+- **CAN ID:** `0x227` (DLC: 4 bytes)
+- **Direction:** BSI → Switch Bank / CAN adapter
+- **Primary Authority:** Once `0x227` is observed on the bus, it owns `climate.rear_defrost` (preventing cross-frame race flicker with `0x12D`).
+
+| Byte | Bits | Mask | Signal / Field | Encoding & Description |
+|:---:|:---:|:---:|:---|:---|
+| **1** | 2 | `0x04` | `REAR_DEFROST_LED` | `1` = Rear window defrost latched ON (`00 04 10 00`), `0` = OFF (`00 00 10 00`) |
 
 ---
 

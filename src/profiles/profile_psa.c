@@ -319,6 +319,7 @@ static const profile_can_rule_t s_psa_rules[] = {
     { PSA_CAN_ID_ALERT_JOURNAL,      psa_decode_alert_journal_0x120_profile },
     { PSA_CAN_ID_STATION_LIST_125,   psa_rd4_decode_frame },
     { PSA_CAN_ID_COMBINE_128,        psa_decode_wheel_keys_0x128 },
+    { PSA_CAN_ID_BSI_CLIM_12D,       psa_hvac_decode_frame },
     { PSA_CAN_ID_BSI_GAUGES,         psa_decode_gauges_0x161_profile },
     { PSA_CAN_ID_ETAT_AUTORADIO,     psa_decode_etat_autoradio_0x165_profile },
     { PSA_CAN_ID_ALERT_MESSAGE,      psa_decode_alert_message_0x1a1_profile },
@@ -330,6 +331,7 @@ static const profile_can_rule_t s_psa_rules[] = {
     { PSA_CAN_ID_DOORS_BODY_220,     psa_doors_decode_frame },
     { PSA_CAN_ID_TRIP_INSTANT,       psa_trip_decode_frame },
     { PSA_CAN_ID_ETAT_TUNER,         psa_rd4_decode_frame },
+    { PSA_CAN_ID_SWITCH_LEDS_227,    psa_hvac_decode_frame },
     { PSA_CAN_ID_INFO_TUNER,         psa_rd4_decode_frame },
     { PSA_CAN_ID_TRIP2_ODB,          psa_trip_decode_frame },
     { PSA_CAN_ID_TRIP1_ODB,          psa_trip_decode_frame },
@@ -364,6 +366,7 @@ static void psa_on_bus_sleep(void) {
     s_rd4_prev_powered = false;
     s_rd4_seen_idle    = false;
     s_rd4_manual_acc   = false;
+    psa_hvac_init();
     psa_rd4_reset_isotp();
     psa_source_arbiter_abort_on_rd4_disconnect();
 }
@@ -377,6 +380,7 @@ static void psa_init(void) {
     s_rd4_prev_powered = false;
     s_rd4_seen_idle    = false;
     s_rd4_manual_acc   = false;
+    psa_hvac_init();
     psa_stalk_init(NULL);
     psa_console_init(NULL);
     psa_journal_iso_tp_init(&s_journal_ctx);

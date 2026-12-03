@@ -23,6 +23,7 @@ extern "C" {
 #define PSA_CAN_ID_ALERT_JOURNAL    0x120
 #define PSA_CAN_ID_STATION_LIST_125 0x125
 #define PSA_CAN_ID_COMBINE_128      0x128
+#define PSA_CAN_ID_BSI_CLIM_12D     0x12D
 #define PSA_CAN_ID_EMF_FC_11F       0x11F  /* MDF ISO-TP Flow Control for Station List 0x125 */
 #define PSA_CAN_ID_ALERT_QUERY      0x39B
 #define PSA_CAN_ID_BSI_GAUGES       0x161
@@ -45,6 +46,7 @@ extern "C" {
 #define PSA_CAN_ID_DOORS_BODY       0x220
 #define PSA_CAN_ID_TRIP_INSTANT     0x221
 #define PSA_CAN_ID_ETAT_TUNER       0x225
+#define PSA_CAN_ID_SWITCH_LEDS_227  0x227
 #define PSA_CAN_ID_CLOCK_228        0x228
 #define PSA_CAN_ID_BSI_PERSO_REQ_15B 0x15B
 #define PSA_CAN_ID_MDF_STATUS_0DF   0x0DF
@@ -175,9 +177,11 @@ typedef void (*canbox_uart_tx_fn)(const uint8_t *buf, size_t len);
 
 void psa_decode_hvac_0x1d0(const uint8_t *data, uint8_t dlc, hvac_state_t *st);
 
+void psa_hvac_init(void);
 void psa_hvac_process_can_0x1d0(vehicle_climate_t *climate, const uint8_t *data, uint8_t dlc);
 void psa_hvac_process_can_0x1e3(vehicle_climate_t *climate, const uint8_t *data, uint8_t dlc);
 void psa_hvac_process_can_0x12d(vehicle_climate_t *climate, const uint8_t *data, uint8_t dlc);
+void psa_hvac_process_can_0x227(vehicle_climate_t *climate, const uint8_t *data, uint8_t dlc);
 void psa_hvac_decode_frame(const can_frame_t *frame, vehicle_state_t *state);
 
 /* --------------------------------------------------------------------------
