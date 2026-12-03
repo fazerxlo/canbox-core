@@ -169,7 +169,8 @@ void psa_decode_config_0x361(const uint8_t *data, uint8_t dlc) {
 
     /*
      * 0x361 is Menu Availability (Equipment Mask), NOT Current Settings (RT4 SW 8.31).
-     * Byte 0: profile_number (bits 1..0), config_change_inhibit (bit 3, 0x08)
+     * Byte 0: profile_number (bits 2..0), profile_change_inhibit / INHIB_CHGT_PROFIL (bit 3, 0x08;
+     *         gates Driver Profile Switch & Factory Reset only — never individual setting toggles)
      * Byte 1: boot_permanent_lock (bit 0, 0x01)
      * Byte 2: auto_headlights (bit 0, 0x01), follow_me_home (bit 4, 0x10),
      *         auto_door_lock (bit 6, 0x40), selective_door_unlock (bit 7, 0x80)
@@ -260,11 +261,8 @@ void psa_decode_config_0x260(vehicle_config_t *cfg, const uint8_t *data, uint8_t
 }
 
 hal_status_t psa_car_config_apply_downlink(uint8_t cmd_id, uint8_t setting_id, uint8_t val) {
-    /* C-018: Physical MDF coexistence & BSI configuration change inhibit guards */
+    /* Physical MDF coexistence guard: never inject virtual MDF frames if physical EMF is on bus */
     if (psa_car_config_is_mdf_present()) {
-        return HAL_STATUS_ERROR;
-    }
-    if (s_cached_0x361_valid && (s_cached_0x361_raw[0] & 0x08U) != 0) {
         return HAL_STATUS_ERROR;
     }
 
@@ -354,10 +352,15 @@ hal_status_t psa_car_config_apply_downlink(uint8_t cmd_id, uint8_t setting_id, u
             return HAL_STATUS_OK;
         }
         else if (setting_id == 0x0B) { /* Driver Profile Select */
+            /* RT4 SW 8.31 (C-018): 0x361 B0[3] (INHIB_CHGT_PROFIL) gates profile switch & factory reset only */
+            if (s_cached_0x361_valid && (s_cached_0x361_raw[0] & 0x08U) != 0) {
+                return HAL_STATUS_ERROR;
+            }
             frame.id  = PSA_CAN_ID_BSI_PERSO_REQ_15B;
             frame.dlc = 8;
-            memcpy(frame.data, (s_downlink_pending_ticks > 0) ? s_desired_15b_raw : (s_bsi_profile1_valid ? s_bsi_profile1_raw : s_desired_15b_raw), 8);
-            frame.data[0] = (uint8_t)((val & 0x03) + 1); /* Profile ID with bit 2 cleared */
+            /* RT4 set_current_profile: B0[2]=1 (B1..B7 invalid / profile-switch only), B1..B7 zeroed */
+            memset(frame.data, 0, 8);
+            frame.data[0] = (uint8_t)(0x04U | ((val & 0x01U) + 1U)); /* 0x05 = Profile 1, 0x06 = Profile 2 */
             memcpy(s_desired_15b_raw, frame.data, 8);
             s_downlink_pending_ticks = PSA_DOWNLINK_PENDING_TICKS;
             return hal_can_send(&frame);

@@ -236,12 +236,13 @@ void test_peugeot_407_car_config_extended_settings_downlink(void) {
     TEST_ASSERT_EQUAL_INT(HAL_STATUS_OK, psa_car_config_apply_downlink(0x7D, 0x03, 0x01));
     TEST_ASSERT_FALSE(hal_can_native_get_last_sent_frame(&sent));
 
-    /* Driver Profile Select (0x7D setting 0x0B, profile 2) */
+    /* Driver Profile Select (0x7D setting 0x0B, profile 2): RT4 set_current_profile sets B0=0x06 (B0[2]=1) & B1..B7=0 */
     hal_can_native_clear_sent_frame();
     TEST_ASSERT_EQUAL_INT(HAL_STATUS_OK, psa_car_config_apply_downlink(0x7D, 0x0B, 0x01));
     TEST_ASSERT_TRUE(hal_can_native_get_last_sent_frame(&sent));
     TEST_ASSERT_EQUAL_HEX32(0x15B, sent.id);
-    TEST_ASSERT_EQUAL_UINT8(0x02, sent.data[0]);
+    const uint8_t exp_profile2_switch[8] = { 0x06, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(exp_profile2_switch, sent.data, 8);
 
     /* Zone Temp Sync (0x7D setting 0x24) -> Injects 0x1ED (val 1 = Mono, clear bit 4) */
     hal_can_native_clear_sent_frame();
@@ -1199,19 +1200,47 @@ void test_peugeot_407_car_config_mdf_and_inhibit_guards(void) {
     psa_car_config_update_from_bsi(bsi_invalid, 8);
     TEST_ASSERT_FALSE(psa_car_config_is_cached_valid());
 
-    /* 2. BSI config change inhibit (0x361 B0[3] = 0x08) blocks downlink */
-    const uint8_t can_361_inhibit[6] = { 0x09, 0x01, 0x91, 0x40, 0x30, 0x10 };
+    /* 2. BSI profile-change inhibit (0x361 B0[3] = 0x08, real-car 09 01 11 40 10 10):
+     *    RT4 SW 8.31 confirms INHIB_CHGT_PROFIL gates Driver Profile Switch (0x7D 0x0B) ONLY,
+     *    never individual personalization toggles (0x7B/0x7D) or HVAC 0x1ED (0x3B/0x7D 0x24). */
+    const uint8_t can_361_inhibit[6] = { 0x09, 0x01, 0x11, 0x40, 0x10, 0x10 };
     psa_decode_config_0x361(can_361_inhibit, 6);
-    hal_can_native_clear_sent_frame();
-    TEST_ASSERT_EQUAL_INT(HAL_STATUS_ERROR, psa_car_config_apply_downlink(0x7B, 0x05, 1));
     can_frame_t sent;
-    TEST_ASSERT_FALSE(hal_can_native_get_last_sent_frame(&sent));
 
-    /* Clear inhibit -> downlink succeeds */
-    const uint8_t can_361_ok[6] = { 0x01, 0x01, 0x91, 0x40, 0x30, 0x10 };
-    psa_decode_config_0x361(can_361_ok, 6);
+    /* Individual setting toggles MUST succeed with 0x15B B0=0x01 (B0[2]=0 valid) */
+    hal_can_native_clear_sent_frame();
     TEST_ASSERT_EQUAL_INT(HAL_STATUS_OK, psa_car_config_apply_downlink(0x7B, 0x05, 1));
     TEST_ASSERT_TRUE(hal_can_native_get_last_sent_frame(&sent));
+    TEST_ASSERT_EQUAL_HEX32(0x15B, sent.id);
+    TEST_ASSERT_EQUAL_HEX8(0x01, sent.data[0]);
+    TEST_ASSERT_TRUE((sent.data[3] & 0x40U) != 0);
+
+    hal_can_native_clear_sent_frame();
+    TEST_ASSERT_EQUAL_INT(HAL_STATUS_OK, psa_car_config_apply_downlink(0x7D, 0x17, 1));
+    TEST_ASSERT_TRUE(hal_can_native_get_last_sent_frame(&sent));
+    TEST_ASSERT_EQUAL_HEX32(0x15B, sent.id);
+    TEST_ASSERT_EQUAL_HEX8(0x01, sent.data[0]);
+    TEST_ASSERT_TRUE((sent.data[2] & 0x10U) != 0);
+
+    hal_can_native_clear_sent_frame();
+    TEST_ASSERT_EQUAL_INT(HAL_STATUS_OK, psa_car_config_apply_downlink(0x3B, 0x0F, 0));
+    TEST_ASSERT_TRUE(hal_can_native_get_last_sent_frame(&sent));
+    TEST_ASSERT_EQUAL_HEX32(0x1ED, sent.id);
+
+    /* Driver Profile Switch (0x7D 0x0B) MUST be blocked while 0x361 B0[3]=1 */
+    hal_can_native_clear_sent_frame();
+    TEST_ASSERT_EQUAL_INT(HAL_STATUS_ERROR, psa_car_config_apply_downlink(0x7D, 0x0B, 1));
+    TEST_ASSERT_FALSE(hal_can_native_get_last_sent_frame(&sent));
+
+    /* Clear inhibit (0x361 B0[3]=0) -> Driver Profile Switch succeeds with B0=0x06 (B0[2]=1) & B1..B7=0 */
+    const uint8_t can_361_ok[6] = { 0x01, 0x01, 0x11, 0x40, 0x10, 0x10 };
+    psa_decode_config_0x361(can_361_ok, 6);
+    hal_can_native_clear_sent_frame();
+    TEST_ASSERT_EQUAL_INT(HAL_STATUS_OK, psa_car_config_apply_downlink(0x7D, 0x0B, 1));
+    TEST_ASSERT_TRUE(hal_can_native_get_last_sent_frame(&sent));
+    TEST_ASSERT_EQUAL_HEX32(0x15B, sent.id);
+    const uint8_t exp_prof2[8] = { 0x06, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(exp_prof2, sent.data, 8);
 
     /* 3. Physical MDF present (0x525 seen) blocks downlink immediately */
     can_frame_t frame_525 = { .id = PSA_CAN_ID_MDF_DIAG_525, .dlc = 8, .data = { 0x00, 0x88, 0x40 } };
