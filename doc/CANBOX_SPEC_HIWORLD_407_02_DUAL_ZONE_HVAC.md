@@ -311,6 +311,7 @@ The physical center-console HVAC panel has no physical buttons for A/C Compresso
   - **Bit 4 (`0x10`):** `1` = Dual Mode, `0` = Mono Mode.
   - **Bit 3 (`0x08`):** `0` = A/C ON, `1` = A/C OFF (Eco).
   - Valid payloads: `0x00` (A/C ON, Mono), `0x08` (A/C OFF, Mono), `0x10` (A/C ON, Dual), `0x18` (A/C OFF, Dual).
+  - **Virtual MDF Boot Default:** Initializes to `0x00` (A/C ON, Mono/Sync). On first `0x1E3` without a physical MDF present, A/C OFF (`B0[6]`) is synced from `0x1E3`, while Mono/Sync (`B0[4]=0`) is retained whenever left/right setpoints (`B2 == B3`) and airflow distributions (`B4[7:4] == B5[7:4]`) match (preventing a cold-boot `0x1E3 B0[0]=1` from locking the Climate ECU in Dual mode).
 - **HU Mapping:**
   - Hiworld `Cmd 0x3B` Setting `0x02` (A/C): `1` = ON (clear bit 3), `0` = OFF (set bit 3).
   - Hiworld `Cmd 0x3B` Setting `0x0F` / `Cmd 0x7D` Setting `0x24` (Mono): `1` = Mono (clear bit 4), `0` = Dual (set bit 4).

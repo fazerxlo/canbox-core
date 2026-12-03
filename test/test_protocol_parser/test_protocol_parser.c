@@ -171,6 +171,7 @@ void test_peugeot_407_clim_1ed_ac_off_to_on(void);
 void test_peugeot_407_clim_1ed_dual_to_mono(void);
 void test_peugeot_407_clim_1ed_mono_to_dual(void);
 void test_peugeot_407_clim_1ed_combined_state_preservation(void);
+void test_peugeot_407_clim_1ed_boot_defaults_mono_when_zones_match(void);
 void test_peugeot_407_car_config_auto_light_0x7d_0x17_roundtrip(void);
 void test_peugeot_407_car_config_adaptive_headlights_0x7b_0x26_roundtrip(void);
 void test_peugeot_407_car_config_fmh_0x7b_0x06_all_values_roundtrip(void);
@@ -372,6 +373,7 @@ int main(void) {
     RUN_TEST(test_peugeot_407_clim_1ed_dual_to_mono);
     RUN_TEST(test_peugeot_407_clim_1ed_mono_to_dual);
     RUN_TEST(test_peugeot_407_clim_1ed_combined_state_preservation);
+    RUN_TEST(test_peugeot_407_clim_1ed_boot_defaults_mono_when_zones_match);
     RUN_TEST(test_peugeot_407_car_config_auto_light_0x7d_0x17_roundtrip);
     RUN_TEST(test_peugeot_407_car_config_adaptive_headlights_0x7b_0x26_roundtrip);
     RUN_TEST(test_peugeot_407_car_config_fmh_0x7b_0x06_all_values_roundtrip);

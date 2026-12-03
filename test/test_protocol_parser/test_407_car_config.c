@@ -489,10 +489,10 @@ void test_peugeot_407_virtual_mdf_periodic_broadcast(void) {
     const uint8_t exp_0df[] = { 0x10, 0x00, 0x50 };
     TEST_ASSERT_EQUAL_HEX8_ARRAY(exp_0df, history[0].data, 3);
 
-    /* Frame 2: 0x1ED (DLC 1): 0x10 (Dual mode, A/C ON) */
+    /* Frame 2: 0x1ED (DLC 1): 0x00 (Mono/Sync mode, A/C ON) */
     TEST_ASSERT_EQUAL_HEX32(0x1ED, history[1].id);
     TEST_ASSERT_EQUAL_UINT8(1, history[1].dlc);
-    TEST_ASSERT_EQUAL_HEX8(0x10, history[1].data[0]);
+    TEST_ASSERT_EQUAL_HEX8(0x00, history[1].data[0]);
 
     /* Frame 3: 0x15B (DLC 8): Cold-boot sentinel before first valid 0x260 Profile 1 */
     TEST_ASSERT_EQUAL_HEX32(0x15B, history[2].id);
@@ -823,8 +823,8 @@ void test_peugeot_407_clim_1ed_dual_to_mono(void) {
     setUp_peugeot_407_car_config();
     can_router_init();
 
-    /* 1. Climate ECU status 0x1E3 arrives: A/C ON, Dual Mode (1D 30 0B 0B 00 00 07) */
-    const uint8_t can_1e3[] = { 0x1D, 0x30, 0x0B, 0x0B, 0x00, 0x00, 0x07 };
+    /* 1. Climate ECU status 0x1E3 arrives: A/C ON, Dual Mode with distinct L/R temps (1D 30 0B 0F 00 00 07) */
+    const uint8_t can_1e3[] = { 0x1D, 0x30, 0x0B, 0x0F, 0x00, 0x00, 0x07 };
     can_frame_t frame_1e3 = { .id = 0x1E3, .dlc = 7 };
     memcpy(frame_1e3.data, can_1e3, 7);
     can_router_process_can(&frame_1e3);
@@ -881,12 +881,20 @@ void test_peugeot_407_clim_1ed_combined_state_preservation(void) {
     setUp_peugeot_407_car_config();
     can_router_init();
 
-    /* Initial state: A/C ON, Dual mode (0x10) */
+    /* Initial state: A/C ON, Mono/Sync mode (0x00) */
     can_frame_t sent;
+    TEST_ASSERT_EQUAL_HEX8(0x00, psa_clim_get_1ed_state());
 
-    /* Turn A/C OFF (val 0) -> Bit 3 set, Bit 4 preserved -> 0x18 */
+    /* Turn A/C OFF (val 0) -> Bit 3 set, Bit 4 preserved (Mono) -> 0x08 */
     hal_can_native_clear_sent_frame();
     TEST_ASSERT_EQUAL_INT(HAL_STATUS_OK, psa_car_config_apply_downlink(0x3B, 0x02, 0x00));
+    TEST_ASSERT_TRUE(hal_can_native_get_last_sent_frame(&sent));
+    TEST_ASSERT_EQUAL_HEX8(0x08, sent.data[0]);
+    TEST_ASSERT_EQUAL_HEX8(0x08, psa_clim_get_1ed_state());
+
+    /* Turn Mono to Dual (val 0) -> Bit 4 set, Bit 3 preserved (A/C OFF) -> 0x18 */
+    hal_can_native_clear_sent_frame();
+    TEST_ASSERT_EQUAL_INT(HAL_STATUS_OK, psa_car_config_apply_downlink(0x3B, 0x0F, 0x00));
     TEST_ASSERT_TRUE(hal_can_native_get_last_sent_frame(&sent));
     TEST_ASSERT_EQUAL_HEX8(0x18, sent.data[0]);
     TEST_ASSERT_EQUAL_HEX8(0x18, psa_clim_get_1ed_state());
@@ -923,6 +931,36 @@ void test_peugeot_407_clim_1ed_combined_state_preservation(void) {
     TEST_ASSERT_EQUAL_INT(HAL_STATUS_OK, psa_car_config_apply_downlink(0x8A, 0x0B, 0xFF));
     TEST_ASSERT_TRUE(hal_can_native_get_last_sent_frame(&sent));
     TEST_ASSERT_EQUAL_HEX8(0x08, sent.data[0]); /* 0x18 ^ 0x10 = 0x08 */
+}
+
+void test_peugeot_407_clim_1ed_boot_defaults_mono_when_zones_match(void) {
+    setUp_peugeot_407_car_config();
+    can_router_init();
+
+    /* 1. Cold boot defaults to Mono/Sync + A/C ON (0x00) */
+    TEST_ASSERT_EQUAL_HEX8(0x00, psa_clim_get_1ed_state());
+
+    /* 2. Boot-time 0x1E3 reports Dual (B0[0]=1) but identical L/R temp (0x0B) & airflow (0x00) */
+    const uint8_t can_1e3_dual_same[] = { 0x1D, 0x30, 0x0B, 0x0B, 0x00, 0x00, 0x07 };
+    can_frame_t frame_1e3 = { .id = 0x1E3, .dlc = 7 };
+    memcpy(frame_1e3.data, can_1e3_dual_same, 7);
+    can_router_process_can(&frame_1e3);
+
+    /* Must stay Mono (0x00) instead of latching Dual (0x10) */
+    TEST_ASSERT_EQUAL_HEX8(0x00, psa_clim_get_1ed_state());
+
+    /* 3. Explicit user Dual toggle (0x3B 0x0F val=0) switches to Dual (0x10) */
+    hal_can_native_clear_sent_frame();
+    TEST_ASSERT_EQUAL_INT(HAL_STATUS_OK, psa_car_config_apply_downlink(0x3B, 0x0F, 0x00));
+    TEST_ASSERT_EQUAL_HEX8(0x10, psa_clim_get_1ed_state());
+
+    /* 4. Re-init and verify A/C OFF is still synced while Dual stays Mono when zones match */
+    setUp_peugeot_407_car_config();
+    can_router_init();
+    const uint8_t can_1e3_ac_off_same[] = { 0x5D, 0x30, 0x0B, 0x0B, 0x20, 0x20, 0x07 };
+    memcpy(frame_1e3.data, can_1e3_ac_off_same, 7);
+    can_router_process_can(&frame_1e3);
+    TEST_ASSERT_EQUAL_HEX8(0x08, psa_clim_get_1ed_state());
 }
 
 /* Auto Light (Cmd 0x7D ID 0x17 -> 0x15B B2.4) and 0x260 -> 0x79 B3[4] roundtrip */

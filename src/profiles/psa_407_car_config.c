@@ -27,8 +27,8 @@ static uint8_t s_periodic_500ms_ticks      = 0;
 static uint8_t s_periodic_1000ms_ticks     = 0;
 static uint8_t s_mdf_3f6_counter           = 0;
 
-/* Virtual MDF Climate State (0x1ED): Default A/C ON (Bit 3=0), Dual Mode (Bit 4=1) */
-static uint8_t s_mdf_1ed_state             = 0x10;
+/* Virtual MDF Climate State (0x1ED): Default A/C ON (Bit 3=0), Mono/Sync Mode (Bit 4=0) */
+static uint8_t s_mdf_1ed_state             = 0x00;
 static bool    s_mdf_1ed_init              = false;
 
 /* Feature enables (Cmd 0x71 and Cmd 0x72) telecoded in BSI */
@@ -80,7 +80,7 @@ void psa_car_config_init(void) {
     s_periodic_1000ms_ticks     = 0;
     s_mdf_3f6_counter           = 0;
 
-    s_mdf_1ed_state             = 0x10;
+    s_mdf_1ed_state             = 0x00;
     s_mdf_1ed_init              = false;
 
     s_feature_enable_1[0] = 0x60;
@@ -95,9 +95,17 @@ void psa_car_config_init(void) {
 void psa_clim_sync_1ed_from_1e3(const uint8_t *data, uint8_t dlc) {
     if (!data || dlc < 7) return;
 
-    if (!s_mdf_1ed_init || psa_car_config_is_mdf_present()) {
-        bool ac_off    = (data[0] & 0x40) != 0;
-        bool dual_mode = (data[0] & 0x01) != 0;
+    bool mdf_present = psa_car_config_is_mdf_present();
+    if (!s_mdf_1ed_init || mdf_present) {
+        bool ac_off      = (data[0] & 0x40U) != 0;
+        bool dual_mode   = (data[0] & 0x01U) != 0;
+        bool zones_match = (data[2] == data[3]) &&
+                           ((data[4] & 0xF0U) == (data[5] & 0xF0U));
+        /* On Virtual MDF boot, default to Mono/Sync when L/R temperatures and airflow
+         * settings match instead of latching the Climate ECU's cold-boot Dual flag. */
+        if (!mdf_present && zones_match) {
+            dual_mode = false;
+        }
         s_mdf_1ed_state = (uint8_t)((dual_mode ? 0x10U : 0x00U) | (ac_off ? 0x08U : 0x00U));
         s_mdf_1ed_init  = true;
     }
