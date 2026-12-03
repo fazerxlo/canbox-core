@@ -20,6 +20,7 @@ The Peugeot 407 BSI broadcasts body opening events and physical microswitch cont
 > - **Doors (`0x220` only):** Frame `0x036` Byte 0 carries internal BSI power state bits (e.g. `0x15` or `0x0E`) and **must not** be decoded as door switches. Door status is exclusively decoded from `0x220`.
 > - **Handbrake (`0x036` only):** Handbrake status (`state->handbrake`) is decoded exclusively from `0x036` Byte 1 Bit 0 (`0x01`). `0x220` passes `NULL` for handbrake so door frames never collide with `0x036`.
 > - **Ignition & Reverse Gear (`0x0F6` primary, `0x036` fallback):** Once `0x0F6` (`s_have_0f6`) is observed on the bus, `0x0F6` is the sole authority for `state->ignition_on` and `state->reverse_gear`. `0x036` only updates those two fields as a fallback when `0x0F6` is absent.
+> - **Dash Illumination / `GPIO_PIN_ILL_OUT` (`0x036` only):** Hardware illumination output (`GPIO_PIN_ILL_OUT`) is derived strictly from `0x036` Byte 3 Bit 5 (`0x20`, `state->lights.illumination`), never OR-ed with `0x128` `headlights` or `side_light` (prevents daytime DRL with `0x128 B4=0x40` and `0x036 B3=0x0F` from forcing the Head Unit into permanent dark mode).
 
 The CAN adapter decodes these discrete opening flags and dispatches Hiworld (`Cmd 0x12`) / Raise (`Cmd 0x38`) door status packets to the Android headunit, which renders an animated 3D vehicle opening popup overlay.
 

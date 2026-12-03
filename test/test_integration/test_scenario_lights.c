@@ -45,11 +45,20 @@ void test_scenario_lights_off_side_light_on_headlights_on(void) {
     TEST_ASSERT_GREATER_THAN(0, count);
     TEST_ASSERT_EQUAL_UINT32(711, player.frames_processed);
 
-    // Verify side_light_on: side_light is ON, headlights remain OFF
+    // Verify side_light_on: side_light is ON, headlights remain OFF.
+    // At frame 711 (10.354s), 0x036 still has B3=0x0F (dash night illumination OFF),
+    // so GPIO_PIN_ILL_OUT must remain LOW until 0x036 asserts B3[5] (0x20).
     TEST_ASSERT_TRUE_MESSAGE(state->lights.side_light,  "Expected side_light ON in side_light_on phase");
     TEST_ASSERT_FALSE_MESSAGE(state->lights.headlights, "Expected headlights OFF in side_light_on phase");
     TEST_ASSERT_FALSE_MESSAGE(state->lights.high_beam,  "Expected high_beam OFF in side_light_on phase");
-    TEST_ASSERT_TRUE_MESSAGE(hal_gpio_read(GPIO_PIN_ILL_OUT), "Expected GPIO_PIN_ILL_OUT HIGH in side_light_on phase");
+    TEST_ASSERT_FALSE_MESSAGE(state->lights.illumination, "Expected illumination OFF before 0x036 B3[5] asserts");
+    TEST_ASSERT_FALSE_MESSAGE(hal_gpio_read(GPIO_PIN_ILL_OUT), "Expected GPIO_PIN_ILL_OUT LOW before 0x036 B3[5] asserts");
+
+    // Advance 51 ms to frame 727 (t = 10.405314s) where 0x036 B3 transitions to 0x2A.
+    count = can_log_player_replay_until_timestamp(&player, 10405314ULL);
+    TEST_ASSERT_GREATER_THAN(0, count);
+    TEST_ASSERT_TRUE_MESSAGE(state->lights.illumination, "Expected illumination ON once 0x036 B3=0x2A arrives");
+    TEST_ASSERT_TRUE_MESSAGE(hal_gpio_read(GPIO_PIN_ILL_OUT), "Expected GPIO_PIN_ILL_OUT HIGH once 0x036 B3=0x2A arrives");
 
     // -------------------------------------------------------------------------
     // Scenario Step 3: Dipped Headlights Activation (headlights_on)
@@ -84,4 +93,49 @@ void test_scenario_lights_off_side_light_on_headlights_on(void) {
     TEST_ASSERT_TRUE(hal_gpio_read(GPIO_PIN_ILL_OUT));
 
     can_log_player_close(&player);
+}
+
+void test_scenario_lights_drl_daylight_does_not_assert_ill(void) {
+    can_router_init();
+    const vehicle_state_t *state = can_router_get_state();
+
+    /* Daytime with DRL ON: 0x036 B3=0x0F (B3[5]=0, rheostat 15) + 0x128 B4=0x40 (headlights=1) */
+    can_frame_t frame_036 = {
+        .id = 0x036, .dlc = 8,
+        .data = {0x0E, 0x00, 0x00, 0x0F, 0x21, 0x00, 0x00, 0xA0}
+    };
+    can_frame_t frame_128 = {
+        .id = 0x128, .dlc = 8,
+        .data = {0x00, 0x00, 0x00, 0x00, 0x40, 0x00, 0x00, 0x00}
+    };
+
+    can_router_process_can(&frame_036);
+    can_router_process_can(&frame_128);
+    TEST_ASSERT_TRUE_MESSAGE(state->lights.headlights, "Expected 0x128 B4=0x40 to set headlights");
+    TEST_ASSERT_FALSE_MESSAGE(state->lights.illumination, "Expected 0x036 B3=0x0F to keep illumination OFF");
+    TEST_ASSERT_FALSE_MESSAGE(hal_gpio_read(GPIO_PIN_ILL_OUT), "DRL headlights in daylight must NOT assert GPIO_PIN_ILL_OUT");
+
+    /* Even with side_light + headlights both set on 0x128, daytime 0x036 B3=0x0F keeps ILL=0 */
+    frame_128.data[4] = 0xC0;
+    can_router_process_can(&frame_128);
+    TEST_ASSERT_TRUE(state->lights.side_light);
+    TEST_ASSERT_FALSE_MESSAGE(hal_gpio_read(GPIO_PIN_ILL_OUT), "0x128 side_light/headlights must NOT override 0x036 B3[5]=0");
+
+    /* Night / low beam dash illumination: 0x036 B3=0x2A -> ILL=1 */
+    frame_036.data[3] = 0x2A;
+    can_router_process_can(&frame_036);
+    TEST_ASSERT_TRUE(state->lights.illumination);
+    TEST_ASSERT_TRUE_MESSAGE(hal_gpio_read(GPIO_PIN_ILL_OUT), "0x036 B3=0x2A must assert GPIO_PIN_ILL_OUT");
+
+    /* Back to daytime: 0x036 B3=0x0F -> ILL=0 */
+    frame_036.data[3] = 0x0F;
+    can_router_process_can(&frame_036);
+    TEST_ASSERT_FALSE(state->lights.illumination);
+    TEST_ASSERT_FALSE_MESSAGE(hal_gpio_read(GPIO_PIN_ILL_OUT), "0x036 B3=0x0F must deassert GPIO_PIN_ILL_OUT");
+
+    /* Night max brightness: 0x036 B3=0x2F -> ILL=1 */
+    frame_036.data[3] = 0x2F;
+    can_router_process_can(&frame_036);
+    TEST_ASSERT_TRUE(state->lights.illumination);
+    TEST_ASSERT_TRUE_MESSAGE(hal_gpio_read(GPIO_PIN_ILL_OUT), "0x036 B3=0x2F must assert GPIO_PIN_ILL_OUT");
 }

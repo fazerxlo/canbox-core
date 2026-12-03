@@ -172,13 +172,12 @@ void can_router_process_can(const can_frame_t *frame) {
         return;
     }
 
-    // Immediately push illumination hardware trigger on lighting change
-    bool ill_active = s_current_state.lights.side_light ||
-                      s_current_state.lights.headlights ||
-                      s_current_state.lights.illumination;
-    bool prev_ill   = s_last_sent_state.lights.side_light ||
-                      s_last_sent_state.lights.headlights ||
-                      s_last_sent_state.lights.illumination;
+    // Immediately push illumination hardware trigger on lighting change.
+    // Strictly derive ILL from dash night illumination (0x036 B3[5]) so that
+    // DRL (0x128 B4 headlights=1 in daylight with 0x036 B3[5]=0) does not
+    // force the Head Unit into permanent dark mode.
+    bool ill_active = s_current_state.lights.illumination;
+    bool prev_ill   = s_last_sent_state.lights.illumination;
     if (ill_active != prev_ill) {
         hal_gpio_write(GPIO_PIN_ILL_OUT, ill_active);
     }
