@@ -81,7 +81,7 @@ void test_peugeot_407_tpms_hiworld_vector_1_nominal(void) {
     // Vector 1: CAN 0x3A1 FL=2.4, FR=2.4, RR=2.2, RL=2.2 Bar (48, 48, 44, 44)
     const uint8_t can_3a1_v1[] = { 48, 48, 44, 44 };
     psa_tpms_process_can_0x3a1(&tpms, can_3a1_v1, sizeof(can_3a1_v1));
-    const uint8_t can_1e1_v1[] = { 0x00, 0x00, 0x00, 0x00 };
+    const uint8_t can_1e1_v1[] = { 0x80, 0x80, 0x80, 0x80, 0x80, 0xE0, 0x00, 0x00 };
     psa_tpms_process_can_0x1e1(&tpms, can_1e1_v1, sizeof(can_1e1_v1));
 
     TEST_ASSERT_EQUAL_UINT8(24, tpms.pressure_bar_deci[0]);
@@ -111,10 +111,10 @@ void test_peugeot_407_tpms_hiworld_vector_2_asymmetric_low(void) {
     vehicle_tpms_t tpms;
     psa_tpms_init(&tpms);
 
-    // Vector 2: FL=2.4, FR=2.3, RR=2.1, RL=1.2 -> 0x3A1: [48, 46, 42, 24], 0x1E1: RL Low (0x08)
+    // Vector 2: FL=2.4, FR=2.3, RR=2.1, RL=1.2 -> 0x3A1: [48, 46, 42, 24], 0x1E1: RL Low (0x10)
     const uint8_t can_3a1_v2[] = { 48, 46, 42, 24 };
     psa_tpms_process_can_0x3a1(&tpms, can_3a1_v2, sizeof(can_3a1_v2));
-    const uint8_t can_1e1_v2[] = { 0x00, 0x00, 0x00, 0x08 };
+    const uint8_t can_1e1_v2[] = { 0x80, 0x80, 0x80, 0x10, 0x80, 0xE0, 0x00, 0x00 };
     psa_tpms_process_can_0x1e1(&tpms, can_1e1_v2, sizeof(can_1e1_v2));
 
     TEST_ASSERT_EQUAL_UINT8(24, tpms.pressure_bar_deci[0]);
@@ -144,10 +144,10 @@ void test_peugeot_407_tpms_hiworld_vector_3_puncture(void) {
     vehicle_tpms_t tpms;
     psa_tpms_init(&tpms);
 
-    // Vector 3: FL=2.4, FR=0.4 (Puncture), RR=2.4, RL=2.4 -> 0x3A1: [48, 8, 48, 48], 0x1E1: FR Puncture (0x10)
+    // Vector 3: FL=2.4, FR=0.4 (Puncture), RR=2.4, RL=2.4 -> 0x3A1: [48, 8, 48, 48], 0x1E1: FR Puncture (0x20)
     const uint8_t can_3a1_v3[] = { 48, 8, 48, 48 };
     psa_tpms_process_can_0x3a1(&tpms, can_3a1_v3, sizeof(can_3a1_v3));
-    const uint8_t can_1e1_v3[] = { 0x00, 0x10, 0x00, 0x00 };
+    const uint8_t can_1e1_v3[] = { 0x80, 0x20, 0x80, 0x80, 0x80, 0xE0, 0x00, 0x00 };
     psa_tpms_process_can_0x1e1(&tpms, can_1e1_v3, sizeof(can_1e1_v3));
 
     TEST_ASSERT_EQUAL_UINT8(24, tpms.pressure_bar_deci[0]);
@@ -206,18 +206,18 @@ void test_peugeot_407_tpms_hiworld_0x1e1_status_enum(void) {
     vehicle_tpms_t tpms;
     psa_tpms_init(&tpms);
 
-    // CAN 0x1E1 bits 5..3 ((raw >> 3) & 0x07):
-    // Byte 0 (FL): 0 (OK)          -> (0 << 3) = 0x00
-    // Byte 1 (FR): 1 (LOW)         -> (1 << 3) = 0x08
-    // Byte 2 (RR): 2 (FLAT)        -> (2 << 3) = 0x10
-    // Byte 3 (RL): 4 (BATTERY_LOW) -> (4 << 3) = 0x20
-    const uint8_t can_1e1[] = { 0x00, 0x08, 0x10, 0x20 };
+    // RT4 SW 8.31 verified CAN 0x1E1 bits 7..3 ((raw >> 3) & 0x1F):
+    // Byte 0 (FL): 0x10 (OK)             -> 0x80
+    // Byte 1 (FR): 0x02 (LOW)            -> 0x10
+    // Byte 2 (RR): 0x04 (PUNCTURE/FLAT)  -> 0x20
+    // Byte 3 (RL): 0x01 (SENSOR MISSING) -> 0x08
+    const uint8_t can_1e1[] = { 0x80, 0x10, 0x20, 0x08, 0x80, 0xE0, 0x00, 0x00 };
     psa_tpms_process_can_0x1e1(&tpms, can_1e1, sizeof(can_1e1));
 
     TEST_ASSERT_TRUE(tpms.valid);
     TEST_ASSERT_EQUAL_UINT8(0, tpms.alarm_state[0]); // FL OK
     TEST_ASSERT_EQUAL_UINT8(1, tpms.alarm_state[1]); // FR LOW
-    TEST_ASSERT_EQUAL_UINT8(3, tpms.alarm_state[2]); // RL FAULT (from Byte 3)
+    TEST_ASSERT_EQUAL_UINT8(3, tpms.alarm_state[2]); // RL MISSING/FAULT (from Byte 3)
     TEST_ASSERT_EQUAL_UINT8(2, tpms.alarm_state[3]); // RR FLAT (from Byte 2)
 
     // In Basic Mode (no direct numeric frames yet), synthetic pressures are populated:
@@ -230,21 +230,46 @@ void test_peugeot_407_tpms_hiworld_0x1e1_status_enum(void) {
     TEST_ASSERT_EQUAL_UINT8(0xFF, tpms.pressure_bar_deci[2]);
     TEST_ASSERT_EQUAL_UINT8(0, tpms.pressure_bar_deci[3]);
 
-    // Also verify enum 3 (0x18 = Sensor Missing) and Bit 7 (0x80 = Unmonitored) map to Fault (3)
-    const uint8_t can_1e1_missing[] = { 0x18, 0x80, 0x00, 0x00 };
-    psa_tpms_process_can_0x1e1(&tpms, can_1e1_missing, sizeof(can_1e1_missing));
-    TEST_ASSERT_EQUAL_UINT8(3, tpms.alarm_state[0]); // FL Missing -> 3
-    TEST_ASSERT_EQUAL_UINT8(3, tpms.alarm_state[1]); // FR Unmonitored (0x80) -> 3
-    TEST_ASSERT_EQUAL_UINT8(0xFF, tpms.pressure_bar_deci[0]);
-    TEST_ASSERT_EQUAL_UINT8(0xFF, tpms.pressure_bar_deci[1]);
-
-    // Also verify 0x40 (Bit 6 / enum 0x08 = RT4 Invalid/Default unmonitored) maps to Fault/Offline (3)
-    const uint8_t can_1e1_unmonitored[] = { 0x40, 0x40, 0x00, 0x00 };
+    // Verify RT4 unmonitored / standby values (0x00, 0x40, 0x60) all map to Fault/Offline (3, 0xFF)
+    const uint8_t can_1e1_unmonitored[] = { 0x00, 0x40, 0x60, 0x80, 0x80, 0xE0, 0x00, 0x00 };
     psa_tpms_process_can_0x1e1(&tpms, can_1e1_unmonitored, sizeof(can_1e1_unmonitored));
-    TEST_ASSERT_EQUAL_UINT8(3, tpms.alarm_state[0]);
-    TEST_ASSERT_EQUAL_UINT8(3, tpms.alarm_state[1]);
+    TEST_ASSERT_EQUAL_UINT8(3, tpms.alarm_state[0]);    // FL 0x00 -> Unmonitored (3)
+    TEST_ASSERT_EQUAL_UINT8(3, tpms.alarm_state[1]);    // FR 0x40 -> Unmonitored (3)
+    TEST_ASSERT_EQUAL_UINT8(0, tpms.alarm_state[2]);    // RL 0x80 (B3) -> OK (0)
+    TEST_ASSERT_EQUAL_UINT8(3, tpms.alarm_state[3]);    // RR 0x60 (B2) -> Unmonitored (3)
     TEST_ASSERT_EQUAL_UINT8(0xFF, tpms.pressure_bar_deci[0]);
     TEST_ASSERT_EQUAL_UINT8(0xFF, tpms.pressure_bar_deci[1]);
+    TEST_ASSERT_EQUAL_UINT8(22, tpms.pressure_bar_deci[2]);
+    TEST_ASSERT_EQUAL_UINT8(0xFF, tpms.pressure_bar_deci[3]);
+
+    // DEF-08 real-car chronological sequence:
+    // 1. FL+FR punctured: 20 20 80 80 80 E0 00 00
+    const uint8_t car_fl_fr_punc[] = { 0x20, 0x20, 0x80, 0x80, 0x80, 0xE0, 0x00, 0x00 };
+    psa_tpms_process_can_0x1e1(&tpms, car_fl_fr_punc, sizeof(car_fl_fr_punc));
+    TEST_ASSERT_EQUAL_UINT8(2, tpms.alarm_state[0]); // FL Puncture
+    TEST_ASSERT_EQUAL_UINT8(2, tpms.alarm_state[1]); // FR Puncture
+    TEST_ASSERT_EQUAL_UINT8(0, tpms.alarm_state[2]); // RL OK
+    TEST_ASSERT_EQUAL_UINT8(0, tpms.alarm_state[3]); // RR OK
+
+    // 2. FL+FR+RL punctured: 20 20 80 20 80 E0 00 00
+    const uint8_t car_3_punc[] = { 0x20, 0x20, 0x80, 0x20, 0x80, 0xE0, 0x00, 0x00 };
+    psa_tpms_process_can_0x1e1(&tpms, car_3_punc, sizeof(car_3_punc));
+    TEST_ASSERT_EQUAL_UINT8(2, tpms.alarm_state[0]); // FL Puncture
+    TEST_ASSERT_EQUAL_UINT8(2, tpms.alarm_state[1]); // FR Puncture
+    TEST_ASSERT_EQUAL_UINT8(2, tpms.alarm_state[2]); // RL Puncture
+    TEST_ASSERT_EQUAL_UINT8(0, tpms.alarm_state[3]); // RR OK
+
+    // 3. After re-inflation, healthy all OK: 80 80 80 80 80 E0 00 00
+    const uint8_t car_healthy[] = { 0x80, 0x80, 0x80, 0x80, 0x80, 0xE0, 0x00, 0x00 };
+    psa_tpms_process_can_0x1e1(&tpms, car_healthy, sizeof(car_healthy));
+    TEST_ASSERT_EQUAL_UINT8(0, tpms.alarm_state[0]);
+    TEST_ASSERT_EQUAL_UINT8(0, tpms.alarm_state[1]);
+    TEST_ASSERT_EQUAL_UINT8(0, tpms.alarm_state[2]);
+    TEST_ASSERT_EQUAL_UINT8(0, tpms.alarm_state[3]);
+    TEST_ASSERT_EQUAL_UINT8(24, tpms.pressure_bar_deci[0]);
+    TEST_ASSERT_EQUAL_UINT8(24, tpms.pressure_bar_deci[1]);
+    TEST_ASSERT_EQUAL_UINT8(22, tpms.pressure_bar_deci[2]);
+    TEST_ASSERT_EQUAL_UINT8(22, tpms.pressure_bar_deci[3]);
 
     // Re-apply first test vector to verify packet builders
     psa_tpms_process_can_0x1e1(&tpms, can_1e1, sizeof(can_1e1));
@@ -270,22 +295,27 @@ void test_peugeot_407_tpms_standby_guard(void) {
     psa_tpms_init(&tpms);
     TEST_ASSERT_FALSE(tpms.valid);
 
-    // Initial standby/uninitialized frame before TPMS wakes up (Bit 7 set on all wheels): should be ignored
-    const uint8_t standby_frame[] = { 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x00, 0x00 };
-    psa_tpms_process_can_0x1e1(&tpms, standby_frame, sizeof(standby_frame));
-    TEST_ASSERT_FALSE(tpms.valid);
-
-    const uint8_t standby_masked_frame[] = { 0x88, 0x90, 0x80, 0x80, 0x00, 0x00, 0x00, 0x00 };
-    psa_tpms_process_can_0x1e1(&tpms, standby_masked_frame, sizeof(standby_masked_frame));
-    TEST_ASSERT_FALSE(tpms.valid);
-
-    // Bench unmonitored frame (0x40 on road wheels, 0x80 on spare): should be ignored before TPMS wakes up
+    // Bench BSI unmonitored/standby frame (0x40 road wheels, B5 = 0x20): must be ignored before TPMS wakes up
     const uint8_t bench_unmonitored_frame[] = { 0x40, 0x40, 0x40, 0x40, 0x80, 0x20, 0x00, 0x00 };
     psa_tpms_process_can_0x1e1(&tpms, bench_unmonitored_frame, sizeof(bench_unmonitored_frame));
     TEST_ASSERT_FALSE(tpms.valid);
 
-    // When normal frame arrives, TPMS activates
-    const uint8_t normal_frame[] = { 0x00, 0x00, 0x00, 0x00, 0x00, 0x20, 0x00, 0x00 };
+    // Inactive master display gate (B5 & 0xE0 == 0x80): must be ignored before TPMS wakes up
+    const uint8_t inactive_b5_frame[] = { 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x00, 0x00 };
+    psa_tpms_process_can_0x1e1(&tpms, inactive_b5_frame, sizeof(inactive_b5_frame));
+    TEST_ASSERT_FALSE(tpms.valid);
+
+    // All-zero / 0x60 unmonitored frames: must be ignored before TPMS wakes up
+    const uint8_t all_zero_frame[] = { 0x00, 0x00, 0x00, 0x00, 0x00, 0xE0, 0x00, 0x00 };
+    psa_tpms_process_can_0x1e1(&tpms, all_zero_frame, sizeof(all_zero_frame));
+    TEST_ASSERT_FALSE(tpms.valid);
+
+    const uint8_t all_60_frame[] = { 0x60, 0x60, 0x60, 0x60, 0x60, 0xE0, 0x00, 0x00 };
+    psa_tpms_process_can_0x1e1(&tpms, all_60_frame, sizeof(all_60_frame));
+    TEST_ASSERT_FALSE(tpms.valid);
+
+    // When real-car healthy frame (80 80 80 80 80 E0 00 00) arrives, TPMS activates with all OK
+    const uint8_t normal_frame[] = { 0x80, 0x80, 0x80, 0x80, 0x80, 0xE0, 0x00, 0x00 };
     psa_tpms_process_can_0x1e1(&tpms, normal_frame, sizeof(normal_frame));
     TEST_ASSERT_TRUE(tpms.valid);
     TEST_ASSERT_EQUAL_UINT8(0, tpms.alarm_state[0]);
@@ -297,8 +327,8 @@ void test_peugeot_407_tpms_standby_guard(void) {
     TEST_ASSERT_EQUAL_UINT8(22, tpms.pressure_bar_deci[2]);
     TEST_ASSERT_EQUAL_UINT8(22, tpms.pressure_bar_deci[3]);
 
-    // Once active, a 80 80 80 80 frame is processed as sensor offline/fault
-    psa_tpms_process_can_0x1e1(&tpms, standby_frame, sizeof(standby_frame));
+    // Once active, an inactive master gate frame (B5 = 0x80) overrides all 4 wheels to offline/fault
+    psa_tpms_process_can_0x1e1(&tpms, inactive_b5_frame, sizeof(inactive_b5_frame));
     TEST_ASSERT_TRUE(tpms.valid);
     TEST_ASSERT_EQUAL_UINT8(3, tpms.alarm_state[0]);
     TEST_ASSERT_EQUAL_UINT8(3, tpms.alarm_state[1]);
@@ -314,8 +344,8 @@ void test_peugeot_407_tpms_two_tier_hybrid(void) {
     vehicle_tpms_t tpms;
     psa_tpms_init(&tpms);
 
-    // 1. Basic Mode: only 0x1E1 frames received (0x08 = 1 << 3 = Under-inflated / Low)
-    const uint8_t can_1e1_low[] = { 0x08, 0x00, 0x00, 0x00 }; // FL Low
+    // 1. Basic Mode: only 0x1E1 frames received (0x10 = 2 << 3 = Under-inflated / Low)
+    const uint8_t can_1e1_low[] = { 0x10, 0x80, 0x80, 0x80, 0x80, 0xE0, 0x00, 0x00 }; // FL Low
     psa_tpms_process_can_0x1e1(&tpms, can_1e1_low, sizeof(can_1e1_low));
     TEST_ASSERT_TRUE(tpms.valid);
     TEST_ASSERT_EQUAL_UINT8(1, tpms.alarm_state[0]); // FL Low
@@ -343,8 +373,8 @@ void test_peugeot_407_tpms_two_tier_hybrid(void) {
     TEST_ASSERT_EQUAL_UINT8(23, tpms.pressure_bar_deci[0]); // Real 2.3 Bar
 
     // 3. Subsequent 0x1E1 frames must NOT overwrite real pressure readings while 0x3A1 is active!
-    // (0x10 = 2 << 3 = Punctured / Flat)
-    const uint8_t can_1e1_punct[] = { 0x10, 0x00, 0x00, 0x00 }; // FL Puncture (alarm 2)
+    // (0x20 = 4 << 3 = Punctured / Flat)
+    const uint8_t can_1e1_punct[] = { 0x20, 0x80, 0x80, 0x80, 0x80, 0xE0, 0x00, 0x00 }; // FL Puncture (alarm 2)
     psa_tpms_process_can_0x1e1(&tpms, can_1e1_punct, sizeof(can_1e1_punct));
     TEST_ASSERT_EQUAL_UINT8(2, tpms.alarm_state[0]); // Alarm state updated to puncture
     TEST_ASSERT_EQUAL_UINT8(23, tpms.pressure_bar_deci[0]); // Preserves direct reading 2.3 Bar (not overwritten by synthetic 0)

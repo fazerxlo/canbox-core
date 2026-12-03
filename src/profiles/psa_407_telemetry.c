@@ -290,32 +290,33 @@ void psa_tpms_init(vehicle_tpms_t *tpms) {
     tpms->pressure_bar_deci[3] = 22; /* RR: 2.2 Bar default */
 }
 
+static bool psa_tpms_is_0x1e1_unmonitored(uint8_t raw_byte) {
+    uint8_t state_enum = (uint8_t)((raw_byte >> 3) & 0x1F);
+    return (state_enum != 0x10 && state_enum != 0x02 &&
+            state_enum != 0x04 && state_enum != 0x01);
+}
+
 static uint8_t psa_tpms_decode_0x1e1_wheel(uint8_t raw_byte, uint8_t nominal_deci_bar, uint8_t *out_synth_bar) {
-    /* RT4 / PSA CAN 0x1E1 Bits 7:3 (5-bit enum, (raw_byte >> 3) & 0x1F):
-     * 0x00 (raw 0x00) = Normal / OK
-     * 0x01 (raw 0x08) = Under-inflated (Low pressure)
-     * 0x02 (raw 0x10) = Punctured (Flat)
-     * 0x03 (raw 0x18) = Sensor Missing / Not Detected
-     * 0x04 (raw 0x20) = Sensor Battery Low / Hardware Fault
-     * 0x08 (raw 0x40) = RT4 Default / Invalid: Unmonitored / Standby
-     * 0x10 (raw 0x80) = Sensor Offline / Unequipped (e.g. spare wheel)
+    /* RT4 SW 8.31 (Fp_Network_CAN.out get_wheel_status) / PSA CAN 0x1E1 Bits 7:3 ((raw_byte >> 3) & 0x1F):
+     * 0x10 (raw 0x80..0x87) -> RT4 enum 0: Normal / OK
+     * 0x02 (raw 0x10..0x17) -> RT4 enum 1: Under-inflated (Low pressure)
+     * 0x04 (raw 0x20..0x27) -> RT4 enum 2: Punctured / Severe Low Pressure
+     * 0x01 (raw 0x08..0x0F) -> RT4 enum 3: Sensor Missing / Not Detected
+     * All other values (0x00, 0x40, 0x60, etc.) -> RT4 enum 4: Unmonitored / Standby / Invalid
      */
     uint8_t state_enum = (uint8_t)((raw_byte >> 3) & 0x1F);
     switch (state_enum) {
-        case 0x00:
+        case 0x10: /* raw 0x80..0x87: Normal / OK */
             if (out_synth_bar) *out_synth_bar = nominal_deci_bar;
             return 0; /* Hiworld: Normal / OK */
-        case 0x01:
+        case 0x02: /* raw 0x10..0x17: Under-inflated (Low Pressure) */
             if (out_synth_bar) *out_synth_bar = 15; /* 1.5 Bar synthetic low */
             return 1; /* Hiworld: Low Pressure */
-        case 0x02:
+        case 0x04: /* raw 0x20..0x27: Punctured / Severe Low Pressure */
             if (out_synth_bar) *out_synth_bar = 0;  /* 0.0 Bar synthetic flat / puncture */
             return 2; /* Hiworld: Puncture / Flat */
-        case 0x03:
-        case 0x04:
-        case 0x08: /* RT4 Default / Invalid: Unmonitored (raw 0x40) */
-        case 0x10: /* Sensor Offline / Unequipped (raw 0x80) */
-        default:
+        case 0x01: /* raw 0x08..0x0F: Sensor Missing / Not Detected */
+        default:   /* 0x00, 0x40, 0x60, etc.: Unmonitored / Standby / Invalid */
             if (out_synth_bar) *out_synth_bar = 0xFF; /* 0xFF = Invalid / Offline / Missing (--.- on HU) */
             return 3; /* Hiworld: Sensor Fault / Offline / Missing */
     }
@@ -344,24 +345,43 @@ void psa_tpms_process_can_0x3a1(vehicle_tpms_t *tpms, const uint8_t *data, uint8
 void psa_tpms_process_can_0x1e1(vehicle_tpms_t *tpms, const uint8_t *data, uint8_t dlc) {
     if (!tpms || !data || dlc < 4) return;
 
+    /* RT4 mmi_trip.out Master Display Gate (Byte 5 bits 7:5, data[5] & 0xE0):
+     * 0xE0 = Valid / Active (display per-wheel states)
+     * 0x80 = System inactive / fault (override all 4 wheels -> offline/fault)
+     * Any other value (e.g. 0x20 on bench BSI, 0x00) = Standby / unmonitored */
+    bool b5_inactive = (dlc >= 6) && ((data[5] & 0xE0) != 0xE0);
+    bool all_wheels_unmonitored =
+        psa_tpms_is_0x1e1_unmonitored(data[0]) &&
+        psa_tpms_is_0x1e1_unmonitored(data[1]) &&
+        psa_tpms_is_0x1e1_unmonitored(data[2]) &&
+        psa_tpms_is_0x1e1_unmonitored(data[3]);
+
     /* Guard against standby / unequipped / unmonitored frames before TPMS wakes up
-     * (Bit 7 set = unequipped 0x80, or Bit 6 set = unmonitored 0x40, i.e. (data & 0xC0) != 0).
-     * Bench frames (40 40 40 40) or unequipped frames (80 80 80 80) must not latch synthetic
-     * pressures or assert false normal tire states. */
-    if (!tpms->valid &&
-        ((data[0] & 0xC0) != 0) && ((data[1] & 0xC0) != 0) &&
-        ((data[2] & 0xC0) != 0) && ((data[3] & 0xC0) != 0)) {
+     * (e.g., bench BSI 40 40 40 40 80 20 00 00, all-zero 00 00 00 00, or B5 & 0xE0 != 0xE0). */
+    if (!tpms->valid && (b5_inactive || all_wheels_unmonitored)) {
         return;
     }
 
     uint8_t synth_fl, synth_fr, synth_rl, synth_rr;
 
-    /* PSA 0x1E1 Byte order: Byte 0=FL, Byte 1=FR, Byte 2=RR, Byte 3=RL
-     * Hiworld array order:  [0]=FL,    [1]=FR,    [2]=RL,    [3]=RR */
-    tpms->alarm_state[0] = psa_tpms_decode_0x1e1_wheel(data[0], 24, &synth_fl); /* FL */
-    tpms->alarm_state[1] = psa_tpms_decode_0x1e1_wheel(data[1], 24, &synth_fr); /* FR */
-    tpms->alarm_state[2] = psa_tpms_decode_0x1e1_wheel(data[3], 22, &synth_rl); /* RL */
-    tpms->alarm_state[3] = psa_tpms_decode_0x1e1_wheel(data[2], 22, &synth_rr); /* RR */
+    if (b5_inactive) {
+        /* Master display gate inactive/fault after TPMS was valid: override all 4 wheels */
+        tpms->alarm_state[0] = 3;
+        tpms->alarm_state[1] = 3;
+        tpms->alarm_state[2] = 3;
+        tpms->alarm_state[3] = 3;
+        synth_fl = 0xFF;
+        synth_fr = 0xFF;
+        synth_rl = 0xFF;
+        synth_rr = 0xFF;
+    } else {
+        /* PSA 0x1E1 Byte order: Byte 0=FL, Byte 1=FR, Byte 2=RR, Byte 3=RL
+         * Hiworld array order:  [0]=FL,    [1]=FR,    [2]=RL,    [3]=RR */
+        tpms->alarm_state[0] = psa_tpms_decode_0x1e1_wheel(data[0], 24, &synth_fl); /* FL */
+        tpms->alarm_state[1] = psa_tpms_decode_0x1e1_wheel(data[1], 24, &synth_fr); /* FR */
+        tpms->alarm_state[2] = psa_tpms_decode_0x1e1_wheel(data[3], 22, &synth_rl); /* RL */
+        tpms->alarm_state[3] = psa_tpms_decode_0x1e1_wheel(data[2], 22, &synth_rr); /* RR */
+    }
 
     /* If no active direct numeric pressures (0x3A1) have been received within 3000 ms,
      * populate synthetic pressures so Hiworld Cmd 0x66 matches the discrete states. */

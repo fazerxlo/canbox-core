@@ -32,36 +32,37 @@ The Peugeot 407 features active TPMS (DSG — *Détection de Sous-Gonflage*) whe
   - `Byte 2`: Rear Right (RR)
   - `Byte 3`: Rear Left (RL)
   - `Byte 4`: Spare Wheel
-  - `Byte 5`: `tpms_system_state` (`0x20` = nominal monitoring active, `0x80` = system unmonitored/standby)
+  - `Byte 5`: Master Display Gate (`B5 & 0xE0`, verified in RT4 SW 8.31 `mmi_trip.out`):
+    - `0xE0` = Valid / Active (display per-wheel states; healthy car frame is `80 80 80 80 80 E0 00 00`)
+    - `0x80` = System inactive / fault (override all 4 wheels to offline/fault)
+    - Any other value (e.g. `0x20` on bench BSI, `0x00`) = Unmonitored / Standby (override all 4 wheels to unmonitored)
   - `Bytes 6–7`: Reserved (`0x00 0x00`)
 - **Per-Wheel Bitfield Layout (`Bytes 0..4`):**
-  - **`Bits 7:3` (`(raw >> 3) & 0x1F`):** 5-bit discrete wheel status enum (verified on OEM RT4 disassembly `get_wheel_status__9C_BCM_CANP17type_wheel_status` & EMF-C):
-  - Note: In 32-bit PowerPC disassembly jump tables, enum values are scaled by $4$ (`slwi r, 2`), producing table offsets `0x00, 0x04, 0x08, 0x0C, 0x10`. The RT4 default/invalid value is `0x8` (`0x8 << 3 = 0x40`), representing unmonitored wheels.
+  - **`Bits 7:3` (`(raw >> 3) & 0x1F`):** 5-bit discrete wheel status enum (verified on OEM RT4 SW 8.31 `Fp_Network_CAN.out` `get_wheel_status` jump tables & real-car logs):
 
-| Enum `(raw >> 3) & 0x1F` | Raw Byte (`enum << 3`) | PPC Jump Table Offset | Wheel Status Description | MDF / Cluster Behavior | Hiworld `Cmd 0x18` Code |
+| Raw Byte (`B0..B4`) | `(raw >> 3) & 0x1F` | RT4 Internal Enum | Wheel Status Description | MDF / Cluster Behavior | Hiworld `Cmd 0x18` Code |
 | :---: | :---: | :---: | :--- | :--- | :---: |
-| **`0`** | `0x00` | `0x00` | **Normal / OK** | Normal tire graphic | `0x00` (Normal) |
-| **`1`** | `0x08` | `0x04` | **Under-inflated (Low Pressure)** | Amber `SERVICE` + wheel icon | `0x01` (Low) |
-| **`2`** | `0x10` | `0x08` | **Punctured / Flat** | Red `STOP` + flat tire icon | `0x02` (Puncture) |
-| **`3`** | `0x18` | `0x0C` | **Sensor Missing / Not Detected** | Missing sensor warning | `0x03` (Fault/Offline) |
-| **`4`** | `0x20` | `0x10` | **Sensor Battery Low / HW Fault** | Service / battery warning | `0x03` (Fault/Offline) |
-| **`8`** | `0x40` | `0x20` / default | **Default / Invalid (Unmonitored)** | Unmonitored (bench / offline sensor) | `0x03` (Fault/Offline) |
-| **`16`** | `0x80` | `0x40` / default | **Unequipped / Standby (Spare)** | Spare offline / unmonitored | `0x03` (Fault/Offline) |
+| **`0x80`..`0x87`** | **`16` (`0x10`)** | **`0`** | **Normal / OK** (RT4 default frame `80 80 80 80 80 E0 00 00`) | Normal tire graphic (clears warning) | `0x00` (Normal) |
+| **`0x10`..`0x17`** | **`2` (`0x02`)** | **`1`** | **Under-inflated (Low Pressure)** | Amber `SERVICE` + wheel icon | `0x01` (Low) |
+| **`0x20`..`0x27`** | **`4` (`0x04`)** | **`2`** | **Punctured / Severe Low Pressure** | Red `STOP` + flat tire icon | `0x02` (Puncture) |
+| **`0x08`..`0x0F`** | **`1` (`0x01`)** | **`3`** | **Sensor Missing / Not Detected** | Missing sensor warning | `0x03` (Fault/Offline) |
+| **`0x00`, `0x40`, `0x60`, other** | `0, 3, 5..15, 17..31` | **`4`** | **Unmonitored / Standby / Invalid** (bench BSI `0x40`) | Unmonitored / standby | `0x03` (Fault/Offline) |
 
 ### 2.2 Two-Tier Hybrid TPMS Architecture
 1. **Tier 1 (Basic Mode — Default on Peugeot 407 when only `0x1E1` is present):**
    - Discrete wheel statuses from `0x1E1` are mapped to Hiworld `Cmd 0x18` (`0`=Normal, `1`=Low, `2`=Puncture, `3`=Fault).
    - Because standard Peugeot 407 configurations do not broadcast numeric pressures unless enabled via Diagbox, `0x1E1` also synthesizes representative pressures in `pressure_bar_deci[]` dispatched via `Cmd 0x66` so the Android Head Unit TPMS UI displays sensible pressures alongside the tire alert graphics:
-     - Normal (`enum = 0`): Front = `24` ($2.4\text{ Bar}$), Rear = `22` ($2.2\text{ Bar}$)
-     - Low Pressure (`enum = 1`): `15` ($1.5\text{ Bar}$)
-     - Puncture / Flat (`enum = 2`): `0` ($0.0\text{ Bar}$)
-     - Missing / Fault (`enum >= 3` or `0x80`): `0xFF` (displays `--.-` on Head Unit)
+     - Normal (`0x80` / `0x10`): Front = `24` ($2.4\text{ Bar}$), Rear = `22` ($2.2\text{ Bar}$)
+     - Low Pressure (`0x10` / `0x02`): `15` ($1.5\text{ Bar}$)
+     - Puncture / Flat (`0x20` / `0x04`): `0` ($0.0\text{ Bar}$)
+     - Missing / Unmonitored (`0x08` / `0x40` / `0x00` / `0x60`): `0xFF` (displays `--.-` on Head Unit)
 2. **Tier 2 (Direct Numeric Mode — `0x3A1` Active):**
    - Upon receiving a valid direct numeric frame (`0x3A1` with `DLC >= 4`), direct mode is active with a 3000 ms timeout window (`s_last_3a1_time_ms`).
    - While `0x3A1` is active, `0x1E1` updates `alarm_state[]` for `Cmd 0x18` only and **stops overwriting** `pressure_bar_deci[]`, preserving exact physical sensor measurements from `0x3A1`. If `0x3A1` ceases for > 3000 ms, `0x1E1` resumes synthesizing pressures for `Cmd 0x66`.
-3. **Standby / Unequipped Guard (`1E1#8080808080800000`):**
-   - On vehicles without TPMS or on bench/startup before sensor wake-up, the BSI broadcasts `80 80 80 80 80 80 00 00` (Bit 7 `0x80` set on all wheels and `Byte 5 = 0x80`).
-   - If `tpms->valid` is `false` and all four road wheels have Bit 7 set (`(data[x] & 0x80) != 0`), the frame is ignored so no false `0.0 Bar` or fault frames are sent to the Head Unit.
+3. **Standby / Unequipped Guard (`1E1#4040404080200000` / `B5 & 0xE0 != 0xE0`):**
+   - On bench BSIs or unequipped vehicles before sensor wake-up, the BSI broadcasts `40 40 40 40 80 20 00 00` (all wheels unmonitored, `B5 & 0xE0 != 0xE0`) or inactive `B5 & 0xE0 == 0x80`.
+   - If `tpms->valid` is `false` and either `(dlc >= 6 && (data[5] & 0xE0) != 0xE0)` or all four road wheels are in unmonitored states (not in `{0x01, 0x02, 0x04, 0x10}`), the frame is ignored so no false fault frames are sent to the Head Unit.
+   - Note that the healthy real-car frame `80 80 80 80 80 E0 00 00` has `B5 & 0xE0 == 0xE0` and `0x80` (`state_enum == 0x10` = OK), so it passes the guard immediately and reports all 4 tires OK.
 
 ### 2.3 PSA Direct Pressures in 0.05 Bar (`0x3A1`)
 
@@ -218,25 +219,22 @@ static inline void psa_tpms_process_can_0x3a1(psa_tpms_ctx_t *ctx, const uint8_t
     psa_tpms_send_numeric(ctx);
 }
 
-/* Decode single wheel from 0x1E1 byte */
+/* Decode single wheel from 0x1E1 byte (RT4 SW 8.31 verified) */
 static inline uint8_t psa_tpms_decode_0x1e1_wheel(uint8_t raw, uint8_t nominal_deci, uint8_t *out_synth_bar) {
     uint8_t code = (uint8_t)((raw >> 3) & 0x1F);
     switch (code) {
-        case 0:
+        case 0x10: /* raw 0x80..0x87: Normal / OK */
             if (out_synth_bar) *out_synth_bar = nominal_deci;
             return 0; /* OK */
-        case 1:
+        case 0x02: /* raw 0x10..0x17: Under-inflated */
             if (out_synth_bar) *out_synth_bar = 15;
             return 1; /* Low */
-        case 2:
+        case 0x04: /* raw 0x20..0x27: Punctured / Severe Low */
             if (out_synth_bar) *out_synth_bar = 0;
             return 2; /* Puncture / Flat */
-        case 3:
-        case 4:
-        case 8:  /* RT4 Default / Invalid: Unmonitored 0x40 */
-        case 16: /* Unequipped 0x80 */
-        default:
-            if (out_synth_bar) *out_synth_bar = 0;
+        case 0x01: /* raw 0x08..0x0F: Sensor Missing */
+        default:   /* 0x00, 0x40, 0x60, etc.: Unmonitored / Standby */
+            if (out_synth_bar) *out_synth_bar = 0xFF;
             return 3; /* Fault / Offline */
     }
 }
@@ -245,10 +243,8 @@ static inline uint8_t psa_tpms_decode_0x1e1_wheel(uint8_t raw, uint8_t nominal_d
 static inline void psa_tpms_process_can_0x1e1(psa_tpms_ctx_t *ctx, const uint8_t *data, uint8_t dlc) {
     if (!ctx || !data || dlc < 4) return;
 
-    /* Guard against standby / unequipped / unmonitored frames before TPMS wakes up */
-    if (!ctx->state.valid &&
-        ((data[0] & 0xC0) != 0) && ((data[1] & 0xC0) != 0) &&
-        ((data[2] & 0xC0) != 0) && ((data[3] & 0xC0) != 0)) {
+    bool b5_inactive = (dlc >= 6) && ((data[5] & 0xE0) != 0xE0);
+    if (!ctx->state.valid && b5_inactive) {
         return;
     }
 
@@ -299,9 +295,9 @@ cansend vcan0 3A1#30302C2C
 
 ### Vector 2: Basic Mode (`0x1E1` Only — FL Under-inflated, FR/RR/RL Nominal)
 
-* **CAN ID `0x1E1` Injection (`FL=1` low $\to 1 \ll 3 = 0x08$):**
+* **CAN ID `0x1E1` Injection (`FL=0x02` low $\to 0x02 \ll 3 = 0x10$, OK = `0x80`, `B5 = 0xE0`):**
 ```bash
-cansend vcan0 1E1#0800000000200000
+cansend vcan0 1E1#1080808080E00000
 ```
 * **Expected UART Output:**
   - **Numeric (`Cmd 0x66`, Synthetic):** `5A A5 06 66 01 0F 18 16 16 00 BF` (`FL=1.5, FR=2.4, RL=2.2, RR=2.2 Bar`)
