@@ -450,12 +450,30 @@ void psa_decode_aas_front_0x270(const uint8_t *data, uint8_t dlc, uint8_t *fl, u
     if (fr) *fr = data[2];
 }
 
-static const uint8_t s_rom_radar_curves[8] = { 0, 1, 2, 3, 4, 5, 6, 7 };
+static const uint8_t s_rom_radar_curves[8]      = { 0, 1, 2, 3, 4, 5, 6, 7 };
+static const uint8_t s_rom_radar_side_curves[8] = { 0, 2, 4, 5, 6, 6, 6, 7 };
 
 uint8_t psa_radar_map_zone(uint8_t raw3bit) {
-    uint8_t val = s_rom_radar_curves[raw3bit & 0x07];
-    if (val >= 7) return PSA_RADAR_DIST_INACTIVE;
+    uint8_t val = s_rom_radar_curves[raw3bit & 0x07U];
+    if (val >= 7U) return PSA_RADAR_DIST_INACTIVE;
     return val;
+}
+
+static uint8_t psa_radar_map_side_zone(uint8_t raw3bit) {
+    uint8_t val = s_rom_radar_side_curves[raw3bit & 0x07U];
+    if (val >= 7U) return PSA_RADAR_DIST_INACTIVE;
+    return val;
+}
+
+static uint8_t psa_radar_map_audio_pause(uint8_t pause6bit) {
+    if (pause6bit >= 0x3FU) return PSA_RADAR_DIST_INACTIVE;
+    if (pause6bit == 0U)    return 0U;
+    if (pause6bit <= 8U)    return 1U;
+    if (pause6bit <= 16U)   return 2U;
+    if (pause6bit <= 24U)   return 3U;
+    if (pause6bit <= 34U)   return 4U;
+    if (pause6bit <= 46U)   return 5U;
+    return 6U;
 }
 
 void psa_radar_process_can_0x0e1(vehicle_radar_t *radar, const uint8_t *data, uint8_t dlc) {
@@ -464,7 +482,7 @@ void psa_radar_process_can_0x0e1(vehicle_radar_t *radar, const uint8_t *data, ui
     /* RT4 SW 8.31 mmi_alerts.out (C_ParkingMMI::UpdateParkingStatus):
      * B0[7:5] = Rear AAS status  (4=Active, 5=Standby, 6=Idle/Off, 3=Fault, 1=Inhibited)
      * B0[4:2] = Front AAS status (4=Active, 5=Standby, 6=Idle/Off, 1=Fault)
-     * B1..B2  = Audio chime (speaker/zone/enable/duration/pause), NOT active flags
+     * B1..B2  = Audio chime (B1[7:6]=1L/2R/3Both, B1[5]=0Rear/1Front, B1[4]=en; B2[5:0]=pause*8ms, 0x3F=off)
      * B5[1]   = Graphic popup request; display_active iff B5[1]==1 && (rear_active || front_active)
      * B3..B5  = 6x3-bit visual zones (0=closest/STOP..6=far, 7=clear), gated per side on B0 status */
     uint8_t rear_status  = (data[0] >> 5) & 0x07U;
@@ -488,10 +506,10 @@ void psa_radar_process_can_0x0e1(vehicle_radar_t *radar, const uint8_t *data, ui
             uint8_t rl = (data[3] >> 5) & 0x07U;
             uint8_t rc = (data[3] >> 2) & 0x07U;
             uint8_t rr = (data[4] >> 5) & 0x07U;
-            radar->rear_left_outer   = psa_radar_map_zone(rl);
+            radar->rear_left_outer   = psa_radar_map_side_zone(rl);
             radar->rear_left_center  = psa_radar_map_zone(rc);
             radar->rear_right_center = psa_radar_map_zone(rc);
-            radar->rear_right_outer  = psa_radar_map_zone(rr);
+            radar->rear_right_outer  = psa_radar_map_side_zone(rr);
         } else {
             radar->rear_left_outer   = PSA_RADAR_DIST_INACTIVE;
             radar->rear_left_center  = PSA_RADAR_DIST_INACTIVE;
@@ -503,15 +521,38 @@ void psa_radar_process_can_0x0e1(vehicle_radar_t *radar, const uint8_t *data, ui
             uint8_t fl = (data[4] >> 2) & 0x07U;
             uint8_t fc = (data[5] >> 5) & 0x07U;
             uint8_t fr = (data[5] >> 2) & 0x07U;
-            radar->front_left_outer   = psa_radar_map_zone(fl);
+            radar->front_left_outer   = psa_radar_map_side_zone(fl);
             radar->front_left_center  = psa_radar_map_zone(fc);
             radar->front_right_center = psa_radar_map_zone(fc);
-            radar->front_right_outer  = psa_radar_map_zone(fr);
+            radar->front_right_outer  = psa_radar_map_side_zone(fr);
         } else {
             radar->front_left_outer   = PSA_RADAR_DIST_INACTIVE;
             radar->front_left_center  = PSA_RADAR_DIST_INACTIVE;
             radar->front_right_center = PSA_RADAR_DIST_INACTIVE;
             radar->front_right_outer  = PSA_RADAR_DIST_INACTIVE;
+        }
+
+        /* Audio-assisted side fallback: when Left-only (1) or Right-only (2) beep is active
+         * while that corner's 3-bit visual zone is still clear (0xFF), derive bar level from B2[5:0]. */
+        uint8_t spk_side = (data[1] >> 6) & 0x03U;
+        bool    is_front = ((data[1] & 0x20U) != 0U);
+        bool    beep_en  = ((data[1] & 0x10U) != 0U);
+        uint8_t pause6   = data[2] & 0x3FU;
+        if (beep_en && pause6 < 0x3FU && (spk_side == 1U || spk_side == 2U)) {
+            uint8_t audio_zone = psa_radar_map_audio_pause(pause6);
+            if (!is_front && radar->rear_active) {
+                if (spk_side == 1U && radar->rear_left_outer == PSA_RADAR_DIST_INACTIVE) {
+                    radar->rear_left_outer = audio_zone;
+                } else if (spk_side == 2U && radar->rear_right_outer == PSA_RADAR_DIST_INACTIVE) {
+                    radar->rear_right_outer = audio_zone;
+                }
+            } else if (is_front && radar->front_active) {
+                if (spk_side == 1U && radar->front_left_outer == PSA_RADAR_DIST_INACTIVE) {
+                    radar->front_left_outer = audio_zone;
+                } else if (spk_side == 2U && radar->front_right_outer == PSA_RADAR_DIST_INACTIVE) {
+                    radar->front_right_outer = audio_zone;
+                }
+            }
         }
     }
     radar->valid = true;

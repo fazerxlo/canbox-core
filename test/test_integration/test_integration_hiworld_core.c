@@ -641,10 +641,10 @@ void test_integration_hiworld_radar_pipeline(void) {
     uint8_t rx_buf[32];
     size_t rx_len = read_uart_output(rx_buf, sizeof(rx_buf));
 
-    // Expected UART Output (Hiworld 0x41):
-    // 5A A5 0C 41 00 01 01 01 00 01 01 01 01 00 3F 05 97
+    // Expected UART Output (Hiworld 0x41) with stretched side curve (raw 1 -> 2 on RR/FR):
+    // 5A A5 0C 41 00 01 01 02 00 01 01 02 01 00 3F 05 99
     const uint8_t expected_v1[] = {
-        0x5A, 0xA5, 0x0C, 0x41, 0x00, 0x01, 0x01, 0x01, 0x00, 0x01, 0x01, 0x01, 0x01, 0x00, 0x3F, 0x05, 0x97
+        0x5A, 0xA5, 0x0C, 0x41, 0x00, 0x01, 0x01, 0x02, 0x00, 0x01, 0x01, 0x02, 0x01, 0x00, 0x3F, 0x05, 0x99
     };
     TEST_ASSERT_EQUAL_UINT32(sizeof(expected_v1), rx_len);
     TEST_ASSERT_EQUAL_HEX8_ARRAY(expected_v1, rx_buf, sizeof(expected_v1));

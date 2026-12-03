@@ -547,10 +547,10 @@ void test_peugeot_407_radar_hiworld_vector_1_obstacle_rear_center(void) {
     size_t len = build_hiworld_radar(&radar, out, sizeof(out));
     TEST_ASSERT_EQUAL_UINT32(17, len);
 
-    // Expected UART Output (Hiworld 0x41):
-    // 5A A5 0C 41 00 01 01 01 00 01 01 01 01 00 3F 05 97
+    // Expected UART Output (Hiworld 0x41) with stretched side curve (raw 1 -> 2 on RR/FR):
+    // 5A A5 0C 41 00 01 01 02 00 01 01 02 01 00 3F 05 99
     const uint8_t expected[] = {
-        0x5A, 0xA5, 0x0C, 0x41, 0x00, 0x01, 0x01, 0x01, 0x00, 0x01, 0x01, 0x01, 0x01, 0x00, 0x3F, 0x05, 0x97
+        0x5A, 0xA5, 0x0C, 0x41, 0x00, 0x01, 0x01, 0x02, 0x00, 0x01, 0x01, 0x02, 0x01, 0x00, 0x3F, 0x05, 0x99
     };
     TEST_ASSERT_EQUAL_HEX8_ARRAY(expected, out, sizeof(expected));
 }
@@ -685,5 +685,25 @@ void test_peugeot_407_radar_inactive_sentinel_clearing(void) {
     TEST_ASSERT_FALSE(radar.display_active);
     TEST_ASSERT_EQUAL_HEX8(PSA_RADAR_DIST_INACTIVE, radar.rear_left_outer);
     TEST_ASSERT_EQUAL_HEX8(PSA_RADAR_DIST_INACTIVE, radar.rear_left_center);
+
+    // 6. Audio-assisted side fallback: visual RL=7 (clear), B1=0x50 (Rear-Left beep), B2=0x28 (pause=40 -> zone 5)
+    const uint8_t can_audio_rl[] = { 0x98, 0x50, 0x28, 0xFC, 0xFC, 0xFE, 0x00 };
+    psa_radar_process_can_0x0e1(&radar, can_audio_rl, sizeof(can_audio_rl));
+    TEST_ASSERT_EQUAL_HEX8(0x05, radar.rear_left_outer);
+    TEST_ASSERT_EQUAL_HEX8(PSA_RADAR_DIST_INACTIVE, radar.rear_left_center);
+    TEST_ASSERT_EQUAL_HEX8(PSA_RADAR_DIST_INACTIVE, radar.rear_right_outer);
+
+    // 7. Audio-assisted side fallback: B1=0xD0 (Rear-Both beep) must NOT synthesize outer corners when visual=7
+    const uint8_t can_audio_both[] = { 0x98, 0xD0, 0x27, 0xF4, 0xFC, 0xFE, 0x00 };
+    psa_radar_process_can_0x0e1(&radar, can_audio_both, sizeof(can_audio_both));
+    TEST_ASSERT_EQUAL_HEX8(PSA_RADAR_DIST_INACTIVE, radar.rear_left_outer);
+    TEST_ASSERT_EQUAL_HEX8(0x05, radar.rear_left_center);
+    TEST_ASSERT_EQUAL_HEX8(PSA_RADAR_DIST_INACTIVE, radar.rear_right_outer);
+
+    // 8. Stretched side curve: visual RL=2 -> 4, RC=4 -> 4 (center stays 1:1)
+    const uint8_t can_side_curve[] = { 0x98, 0xD0, 0x13, 0x50, 0xFC, 0xFE, 0x00 };
+    psa_radar_process_can_0x0e1(&radar, can_side_curve, sizeof(can_side_curve));
+    TEST_ASSERT_EQUAL_HEX8(0x04, radar.rear_left_outer);
+    TEST_ASSERT_EQUAL_HEX8(0x04, radar.rear_left_center);
 }
 
