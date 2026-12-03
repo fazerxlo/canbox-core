@@ -125,7 +125,8 @@ The CAN box translates these parameters into Hiworld trip computer packets (`Cmd
 - **Sync Header:** `0x5A 0xA5`
 - **Length ($L$):** `0x0C` (12 payload bytes)
 - **Command ID:** `0x1A` (26 decimal)
-- **Transmission:** 1 Hz keepalive (every 1000 ms) while ignition is ON (+APC / `0x0F6` Byte 0 Bit 3 set), and immediately on significant change ($\Delta\text{speed} \ge 2\text{ km/h}$, $\Delta\text{rpm} \ge 50$). Suppressed during active CAN sniffer mode.
+- **Transmission:** Strictly rate-limited to **max 1 Hz** (every 1000 ms) while ignition is ON (+APC / `0x0F6` Byte 0 Bit 3 set), regardless of RPM/speed delta, to avoid UART flooding. Suppressed during active CAN sniffer mode.
+- **Peak (Max) per Ignition Cycle:** `0x0B6` tracks the maximum observed RPM (`state->rpm`) and speed (`state->speed_kmh`) within the current ignition cycle and resets both to `0` on the next ignition ON transition (`VEHICLE_IGNITION_OFF`/`ACC` → `VEHICLE_IGNITION_ON`).
 - **Payload Layout (12 Bytes - Big Endian):**
   - `Byte 0`: Status flags bitmask:
     - Bit 0: ACC/Ignition ON (`1=ON`)

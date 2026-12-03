@@ -164,6 +164,11 @@ static inline void psa_update_derived_power_state(vehicle_state_t *state) {
     // 2. Ignition is ON (+APC) -> Force ON immediately
     // RD4 sleep, restart, silence, or absence is completely ignored.
     else if (state->ignition_on) {
+        if (!s_prev_ignition_on || state->ignition_state != VEHICLE_IGNITION_ON) {
+            state->rpm = 0;
+            state->speed_kmh = 0;
+            state->dirty.telemetry = true;
+        }
         s_rd4_manual_acc = false;
         state->ignition_state = VEHICLE_IGNITION_ON;
     }

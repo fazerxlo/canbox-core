@@ -1163,3 +1163,75 @@ void test_integration_hiworld_downlink_trip_reset_20_frame_burst(void) {
     TEST_ASSERT_EQUAL_HEX8(0x0A, sent_frame.data[0]);
 }
 
+void test_integration_hiworld_peak_telemetry_1hz_rate_limit_and_ign_reset(void) {
+    hu_protocol_set_active(HU_PROTOCOL_HIWORLD);
+
+    uint8_t rx_buf[256];
+    size_t rx_len;
+
+    // 1. Ignition ON (0x0F6 B0[3] = 1)
+    can_frame_t f_ign_on = { .id = 0x0F6, .dlc = 8, .data = { 0x08, 120, 0, 0, 0, 0xFF, 0xFF, 0 } };
+    can_router_process_can(&f_ign_on);
+    while (read_uart_output(rx_buf, sizeof(rx_buf)) > 0) {}
+
+    // 2. Rapid acceleration burst on 0x0B6 (large deltas: 800 -> 2500 -> 4000 RPM, 10 -> 60 -> 120 km/h)
+    // Must NEVER emit immediate 0x1A/0xEB frames (strict max 1 Hz rate limit)
+    can_frame_t f_b6_1 = { .id = 0x0B6, .dlc = 8, .data = { 0x19, 0x00, 0x03, 0xE8, 0, 0, 0, 0 } }; // 800 RPM, 10 km/h
+    can_frame_t f_b6_2 = { .id = 0x0B6, .dlc = 8, .data = { 0x4E, 0x20, 0x17, 0x70, 0, 0, 0, 0 } }; // 2500 RPM, 60 km/h
+    can_frame_t f_b6_3 = { .id = 0x0B6, .dlc = 8, .data = { 0x7D, 0x00, 0x2E, 0xE0, 0, 0, 0, 0 } }; // 4000 RPM, 120 km/h
+    can_router_process_can(&f_b6_1);
+    can_router_process_can(&f_b6_2);
+    can_router_process_can(&f_b6_3);
+
+    rx_len = read_uart_output(rx_buf, sizeof(rx_buf));
+    TEST_ASSERT_EQUAL_UINT32(0, rx_len);
+    TEST_ASSERT_EQUAL_UINT16(4000, can_router_get_state()->rpm);
+    TEST_ASSERT_EQUAL_UINT16(120, can_router_get_state()->speed_kmh);
+
+    // 3. Deceleration (750 RPM, 0 km/h) and 0xFFFF invalid must retain peak 4000 RPM / 120 km/h
+    can_frame_t f_b6_idle = { .id = 0x0B6, .dlc = 8, .data = { 0x17, 0x70, 0x00, 0x00, 0, 0, 0, 0 } };
+    can_frame_t f_b6_inv  = { .id = 0x0B6, .dlc = 8, .data = { 0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0 } };
+    can_router_process_can(&f_b6_idle);
+    can_router_process_can(&f_b6_inv);
+    TEST_ASSERT_EQUAL_UINT16(4000, can_router_get_state()->rpm);
+    TEST_ASSERT_EQUAL_UINT16(120, can_router_get_state()->speed_kmh);
+
+    // 4. Ticks 1..9 (100ms..900ms) must emit ZERO 0x1A/0xEB frames
+    for (int tick = 1; tick <= 9; tick++) {
+        can_router_periodic_100ms();
+        rx_len = read_uart_output(rx_buf, sizeof(rx_buf));
+        TEST_ASSERT_EQUAL_UINT32(0, rx_len);
+    }
+
+    // 5. Tick 10 (1000ms = 1 Hz) emits 0x1A + 0xEB with peak 4000 RPM (0x0FA0) & 120 km/h (1200 = 0x04B0)
+    can_router_periodic_100ms();
+    rx_len = read_uart_output(rx_buf, sizeof(rx_buf));
+    TEST_ASSERT_TRUE(rx_len >= 34);
+
+    bool found_1a = false;
+    bool found_eb = false;
+    for (size_t i = 0; i + 17 <= rx_len; i++) {
+        if (rx_buf[i] == 0x5A && rx_buf[i + 1] == 0xA5 && rx_buf[i + 2] == 0x0C) {
+            if (rx_buf[i + 3] == HIWORLD_CMD_POWERTRAIN_TELEMETRY) {
+                found_1a = true;
+                uint16_t spd_0p1 = (uint16_t)((rx_buf[i + 7] << 8) | rx_buf[i + 8]);
+                uint16_t rpm_out = (uint16_t)((rx_buf[i + 13] << 8) | rx_buf[i + 14]);
+                TEST_ASSERT_EQUAL_UINT16(1200, spd_0p1);
+                TEST_ASSERT_EQUAL_UINT16(4000, rpm_out);
+            } else if (rx_buf[i + 3] == HIWORLD_CMD_EXTENDED_TELEMETRY) {
+                found_eb = true;
+            }
+        }
+    }
+    TEST_ASSERT_TRUE(found_1a);
+    TEST_ASSERT_TRUE(found_eb);
+
+    // 6. Ignition OFF -> Ignition ON resets peak RPM & speed to 0 for the new ignition cycle
+    can_frame_t f_ign_off = { .id = 0x0F6, .dlc = 8, .data = { 0x00, 120, 0, 0, 0, 0xFF, 0xFF, 0 } };
+    can_router_process_can(&f_ign_off);
+    can_router_process_can(&f_ign_on);
+    TEST_ASSERT_EQUAL_UINT16(0, can_router_get_state()->rpm);
+    TEST_ASSERT_EQUAL_UINT16(0, can_router_get_state()->speed_kmh);
+}
+
+

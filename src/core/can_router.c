@@ -184,12 +184,20 @@ void can_router_process_can(const can_frame_t *frame) {
     s_last_sent_state.lights = s_current_state.lights;
 
     // Immediately push switched ACC / HU power on ignition transition
+    // and reset ignition-cycle peak RPM / speed on transition to VEHICLE_IGNITION_ON
     bool acc_active = (s_current_state.ignition_state == VEHICLE_IGNITION_ON ||
                        s_current_state.ignition_state == VEHICLE_IGNITION_ACC);
     bool prev_acc   = (s_last_sent_state.ignition_state == VEHICLE_IGNITION_ON ||
                        s_last_sent_state.ignition_state == VEHICLE_IGNITION_ACC);
-    if (acc_active != prev_acc) {
-        hal_gpio_write(GPIO_PIN_HEADUNIT_POWER, acc_active);
+    if (s_current_state.ignition_state != s_last_sent_state.ignition_state) {
+        if (s_current_state.ignition_state == VEHICLE_IGNITION_ON) {
+            s_current_state.rpm = 0;
+            s_current_state.speed_kmh = 0;
+            s_current_state.dirty.telemetry = true;
+        }
+        if (acc_active != prev_acc) {
+            hal_gpio_write(GPIO_PIN_HEADUNIT_POWER, acc_active);
+        }
         s_last_sent_state.ignition_state = s_current_state.ignition_state;
     }
 
@@ -314,29 +322,10 @@ void can_router_process_can(const can_frame_t *frame) {
         }
     }
 
-    // Immediately push powertrain & fluid telemetry on significant change (>= 2 km/h or >= 50 RPM)
+    // Powertrain & fluid telemetry (Cmd 0x1A/0xEB) is strictly rate-limited to max 1 Hz
+    // in can_router_periodic_100ms() regardless of RPM/speed delta to prevent UART flooding.
     if (s_current_state.dirty.telemetry) {
         s_current_state.dirty.telemetry = false;
-        if (!can_sniffer_is_active() && s_current_state.ignition_on) {
-            int32_t d_spd = (int32_t)s_current_state.speed_kmh - (int32_t)s_last_sent_state.speed_kmh;
-            int32_t d_rpm = (int32_t)s_current_state.rpm - (int32_t)s_last_sent_state.rpm;
-            if (d_spd < 0) d_spd = -d_spd;
-            if (d_rpm < 0) d_rpm = -d_rpm;
-
-            if (d_spd >= 2 || d_rpm >= 50) {
-                hu_protocol_send_telemetry_state(&s_current_state);
-                s_last_sent_state.speed_kmh = s_current_state.speed_kmh;
-                s_last_sent_state.rpm = s_current_state.rpm;
-                s_last_sent_state.coolant_temp_c = s_current_state.coolant_temp_c;
-                s_last_sent_state.oil_temp_c = s_current_state.oil_temp_c;
-                s_last_sent_state.fuel_liters = s_current_state.fuel_liters;
-                s_last_sent_state.fuel_percentage = s_current_state.fuel_percentage;
-                s_last_sent_state.fuel_low_warning = s_current_state.fuel_low_warning;
-                s_last_sent_state.gear = s_current_state.gear;
-                s_last_sent_state.trip.instant_fuel_deci = s_current_state.trip.instant_fuel_deci;
-                s_telemetry_periodic_timer = 0;
-            }
-        }
     }
 
     // Immediately push reverse status updates (pull physical BACK wire + notify HU protocol)

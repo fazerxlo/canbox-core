@@ -104,9 +104,17 @@ void psa_engine_process_can_0x0b6(vehicle_state_t *state, const uint8_t *data, u
     uint16_t raw_rpm = read_be16(&data[0]);
     uint16_t raw_spd = read_be16(&data[2]);
 
-    state->rpm = (raw_rpm == 0xFFFF) ? 0 : (raw_rpm >> 3);
-    state->speed_kmh = (raw_spd == 0xFFFF) ? 0 : (raw_spd / 100);
-    state->dirty.telemetry = true;
+    uint16_t curr_rpm = (raw_rpm == 0xFFFF) ? 0 : (raw_rpm >> 3);
+    uint16_t curr_spd = (raw_spd == 0xFFFF) ? 0 : (raw_spd / 100);
+
+    if (curr_rpm > state->rpm) {
+        state->rpm = curr_rpm;
+        state->dirty.telemetry = true;
+    }
+    if (curr_spd > state->speed_kmh) {
+        state->speed_kmh = curr_spd;
+        state->dirty.telemetry = true;
+    }
 }
 
 void psa_engine_decode_frame(const can_frame_t *frame, vehicle_state_t *state) {

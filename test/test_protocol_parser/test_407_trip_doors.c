@@ -210,19 +210,41 @@ void test_peugeot_407_trip_hiworld_vector_4_fast_dynamics_0x0b6(void) {
     vehicle_state_t state;
     memset(&state, 0, sizeof(state));
 
-    // Vector 4: Fast Dynamics RPM & Speed (800 RPM, 10 km/h)
+    // Invalid / engine off (0xFFFF) on fresh state keeps 0
+    const uint8_t can_0b6_off[] = { 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0xD0 };
+    psa_engine_process_can_0x0b6(&state, can_0b6_off, sizeof(can_0b6_off));
+    TEST_ASSERT_EQUAL_UINT16(0, state.rpm);
+    TEST_ASSERT_EQUAL_UINT16(0, state.speed_kmh);
+    TEST_ASSERT_FALSE(state.dirty.telemetry);
+
+    // Vector 4: Fast Dynamics RPM & Speed (800 RPM, 10 km/h) -> sets initial peak
     // CAN ID 0x0B6 injection: cansend vcan0 0B6#190003E8000000D0
     const uint8_t can_0b6[] = { 0x19, 0x00, 0x03, 0xE8, 0x00, 0x00, 0x00, 0xD0 };
     psa_engine_process_can_0x0b6(&state, can_0b6, sizeof(can_0b6));
 
     TEST_ASSERT_EQUAL_UINT16(800, state.rpm);
     TEST_ASSERT_EQUAL_UINT16(10, state.speed_kmh);
+    TEST_ASSERT_TRUE(state.dirty.telemetry);
 
-    // Test invalid / engine off (0xFFFF)
-    const uint8_t can_0b6_off[] = { 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0xD0 };
+    // Lower values (500 RPM = 0x0FA0, 5 km/h = 0x01F4) and 0xFFFF must retain peak
+    state.dirty.telemetry = false;
+    const uint8_t can_0b6_lower[] = { 0x0F, 0xA0, 0x01, 0xF4, 0x00, 0x00, 0x00, 0xD0 };
+    psa_engine_process_can_0x0b6(&state, can_0b6_lower, sizeof(can_0b6_lower));
+    TEST_ASSERT_EQUAL_UINT16(800, state.rpm);
+    TEST_ASSERT_EQUAL_UINT16(10, state.speed_kmh);
+    TEST_ASSERT_FALSE(state.dirty.telemetry);
+
     psa_engine_process_can_0x0b6(&state, can_0b6_off, sizeof(can_0b6_off));
-    TEST_ASSERT_EQUAL_UINT16(0, state.rpm);
-    TEST_ASSERT_EQUAL_UINT16(0, state.speed_kmh);
+    TEST_ASSERT_EQUAL_UINT16(800, state.rpm);
+    TEST_ASSERT_EQUAL_UINT16(10, state.speed_kmh);
+    TEST_ASSERT_FALSE(state.dirty.telemetry);
+
+    // Higher values (3200 RPM = 0x6400, 120 km/h = 0x2EE0) update peak
+    const uint8_t can_0b6_peak[] = { 0x64, 0x00, 0x2E, 0xE0, 0x00, 0x00, 0x00, 0xD0 };
+    psa_engine_process_can_0x0b6(&state, can_0b6_peak, sizeof(can_0b6_peak));
+    TEST_ASSERT_EQUAL_UINT16(3200, state.rpm);
+    TEST_ASSERT_EQUAL_UINT16(120, state.speed_kmh);
+    TEST_ASSERT_TRUE(state.dirty.telemetry);
 }
 
 void test_peugeot_407_trip_hiworld_bsi_slow_data_0x0f6(void) {
