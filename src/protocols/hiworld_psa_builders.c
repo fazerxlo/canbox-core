@@ -129,8 +129,11 @@ size_t build_hiworld_telemetry_eb(const vehicle_state_t *state, uint8_t *out, si
     /* Byte 6: Coolant Temperature (°C) */
     out[10] = (uint8_t)(state->coolant_temp_c);
 
-    /* Byte 7: Oil Temperature (°C) */
-    out[11] = (uint8_t)(state->oil_temp_c);
+    /* Byte 7: Oil Temperature (°C)
+     * QF_Canbus_system PeugeotDataParser.smali reads Byte 7 unsigned (& 0xFF) and
+     * ignores 0x00/0x7F/0xFF; clamp negative sub-zero temps to 0 to avoid wrapping
+     * to 216..255 °C on the HU. */
+    out[11] = (state->oil_temp_c < 0) ? 0x00U : (uint8_t)(state->oil_temp_c);
 
     /* Byte 8: Fuel Level in Liters */
     out[12] = state->fuel_liters;

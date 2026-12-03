@@ -753,14 +753,30 @@ void test_peugeot_407_telemetry_1a_can_decoding_and_guards(void) {
     TEST_ASSERT_TRUE(state.reverse_gear);
     TEST_ASSERT_TRUE(state.dirty.telemetry);
 
-    /* Test 0x161 decoding: Oil temp 90 C (data[2] = 0x73 / 115), Fuel 68% (data[3] = 68) */
+    /* Test 0x161 decoding: Oil temp 83 C (data[2] = 0x7B / 123 -> raw - 40), Fuel 68% (data[3] = 68) */
     state.dirty.telemetry = false;
-    const uint8_t can_161[7] = { 0x00, 0x00, 0x73, 68, 0x00, 0x00, 0x00 };
+    const uint8_t can_161[7] = { 0x00, 0x00, 0x7B, 68, 0x00, 0x00, 0x00 };
     psa_bsi_process_can_0x161(&state, can_161, sizeof(can_161));
-    TEST_ASSERT_EQUAL_INT8(90, state.oil_temp_c);
+    TEST_ASSERT_EQUAL_INT8(83, state.oil_temp_c);
     TEST_ASSERT_EQUAL_UINT8(68, state.fuel_percentage);
     TEST_ASSERT_EQUAL_UINT8(45, state.fuel_liters); /* (68 * 66 + 50) / 100 = 45 */
     TEST_ASSERT_TRUE(state.dirty.telemetry);
+
+    /* Test 0x161 cold start (0x42 -> 26 C), sub-zero clamp in 0xEB, and >126 C clamp (0xC8 -> 126 C) */
+    const uint8_t can_161_cold[7] = { 0x00, 0x00, 0x42, 68, 0x00, 0x00, 0x00 };
+    psa_bsi_process_can_0x161(&state, can_161_cold, sizeof(can_161_cold));
+    TEST_ASSERT_EQUAL_INT8(26, state.oil_temp_c);
+
+    const uint8_t can_161_subzero[7] = { 0x00, 0x00, 0x1E, 68, 0x00, 0x00, 0x00 }; /* -10 C */
+    psa_bsi_process_can_0x161(&state, can_161_subzero, sizeof(can_161_subzero));
+    TEST_ASSERT_EQUAL_INT8(-10, state.oil_temp_c);
+    uint8_t eb_buf[20];
+    TEST_ASSERT_EQUAL_size_t(17, build_hiworld_telemetry_eb(&state, eb_buf, sizeof(eb_buf)));
+    TEST_ASSERT_EQUAL_UINT8(0x00, eb_buf[11]); /* Clamped to 0x00 for unsigned HU parser */
+
+    const uint8_t can_161_hot[7] = { 0x00, 0x00, 0xC8, 68, 0x00, 0x00, 0x00 }; /* 160 C raw */
+    psa_bsi_process_can_0x161(&state, can_161_hot, sizeof(can_161_hot));
+    TEST_ASSERT_EQUAL_INT8(126, state.oil_temp_c); /* Clamped below 0x7F sentinel */
 
     /* Test 0x161 invalid/unequipped sentinels: data[2] = 0xFF, data[3] = 0xFF */
     const uint8_t can_161_inv[7] = { 0x00, 0x00, 0xFF, 0xFF, 0x00, 0x00, 0x00 };

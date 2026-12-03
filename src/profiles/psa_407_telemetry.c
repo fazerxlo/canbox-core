@@ -142,15 +142,15 @@ void psa_bsi_process_can_0x161(vehicle_state_t *state, const uint8_t *data, uint
     if (!state || !data || dlc < 4) return;
     if (data[2] == 0xFF) {
         state->oil_temp_c = 0x7F;
-    } else if (data[2] == 0x00) {
-        state->oil_temp_c = 0;
     } else {
-        /* Workbench / combine calibration from simulator/signal-db (bsi.yaml):
-         * raw = round((79 * temp - 1360) / 50).
-         * Inverting: temp = (50 * raw + 1360 + 39) / 79
-         * e.g. raw 0x73 (115) -> 90 °C
-         */
-        state->oil_temp_c = (int8_t)(((int32_t)data[2] * 50 + 1360 + 39) / 79);
+        /* RT4 SW 8.31 GEN_common.gph FBAR[18] + real-car cold starts confirm
+         * 0x161 Byte 2 (T_HUILE) is raw - 40 deg C (1 deg C/LSB, 0xFF = invalid).
+         * Clamp > 126 C so int8_t never collides with 0x7F sentinel or wraps negative. */
+        int16_t oil_c = (int16_t)data[2] - 40;
+        if (oil_c > 126) {
+            oil_c = 126;
+        }
+        state->oil_temp_c = (int8_t)oil_c;
     }
     if (data[3] == 0xFF) {
         state->fuel_percentage = 0xFF;
