@@ -663,7 +663,7 @@ void psa_doors_process_can_0x220(vehicle_doors_t *doors, bool *handbrake, const 
 void psa_doors_decode_frame(const can_frame_t *frame, vehicle_state_t *state) {
     if (!frame || !state) return;
     if (frame->id == PSA_CAN_ID_DOORS_BODY_220) {
-        /* Pass NULL for handbrake so 0x220 only updates door openings and never collides with 0x036 */
+        /* Pass NULL for handbrake so 0x220 only updates door openings and never collides with 0x128 */
         psa_doors_process_can_0x220(&state->doors, NULL, frame->data, frame->dlc);
     }
 }

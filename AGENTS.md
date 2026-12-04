@@ -75,7 +75,7 @@ Embedded C99 CAN-to-UART bridge for **Peugeot 407 (PSA CAN2004 Comfort @ 125 kbp
 * **Single-Authority Multi-Frame Isolation:**
   - **HVAC:** `0x1E3` owns all climate fields (`power_on`, `ac_on`, `auto_mode`, `dual_mode`, `front_max_defrost`, `recirculate`, `aqs_auto`, setpoints, airflow, `fan_speed` in `data[6] & 0x0F`, `rear_defrost` in `B1 Bit 3`). `0x1D0` (DLC 7) updates **only** `rear_defrost` (`B0 Bit 6`, `0x40`).
   - **Keys vs Lights:** SWC/stalk keys come strictly from edge-triggered `0x21F`/`0x221`; `0x128` updates **only** `state->lights` (B4).
-  - **Body:** Once `0x0F6` is seen, it owns `ignition_on` and `reverse_gear` (`0x036` fallback only). Handbrake comes strictly from `0x036` (never `0x220`).
+  - **Body:** Once `0x0F6` is seen, it owns `ignition_on` and `reverse_gear` (`0x036` fallback only). Handbrake comes strictly from `0x128` B0[5] (`0x20`) (never `0x036` or `0x220`).
   - **BSI Personalization (`0x260`/`0x15B`):** Gate `0x260` on `(B0 & 0x07) == 0x01`, hold cold-boot `0x15B = 07 00 00 00 00 00 00 00` until first valid `0x260`, gate `dirty.config` `0x76`/`0x79` on `active_profile_id != 0` (prevents early `0x036` dimmer updates from emitting all-zero `0x76 00 00`), and keep `vehicle_profile_set_active()` idempotent when profile is unchanged.
 * **Serial Dispatch Classes (38,400 baud):**
   - **Immediate (0 ms, on change):** Keys (`0x11`, `0x21`), Doors (`0x12`), Radar (`0x41`), Alerts (`0x42`, `0xEA`), Audio/DSP (`0x56`, `0x84`–`0x86`, `0x97`).

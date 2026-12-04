@@ -2,6 +2,7 @@
 #include "can_log_player.h"
 #include "core/can_router.h"
 #include "hal/hal_gpio.h"
+#include "protocols/hiworld_psa_builders.h"
 
 static const char *LOG_PATH = "test/test_integration/data/lights_off_side_light_on_headlights_on.csv";
 
@@ -138,4 +139,57 @@ void test_scenario_lights_drl_daylight_does_not_assert_ill(void) {
     can_router_process_can(&frame_036);
     TEST_ASSERT_TRUE(state->lights.illumination);
     TEST_ASSERT_TRUE_MESSAGE(hal_gpio_read(GPIO_PIN_ILL_OUT), "0x036 B3=0x2F must assert GPIO_PIN_ILL_OUT");
+}
+
+void test_scenario_handbrake_0x128_authority(void) {
+    can_router_init();
+    const vehicle_state_t *state = can_router_get_state();
+
+    /* Real-car 0x036 (B1=0x00) and synthetic 0x036 (B1=0x01) must NOT touch state->handbrake */
+    can_frame_t frame_036 = {
+        .id = 0x036, .dlc = 8,
+        .data = {0x0E, 0x01, 0x00, 0x0F, 0x21, 0x00, 0x00, 0xA0}
+    };
+    can_router_process_can(&frame_036);
+    TEST_ASSERT_FALSE_MESSAGE(state->handbrake, "0x036 B1[0] must not set handbrake on Peugeot 407");
+
+    /* Real-car 0x220 (00 80) and 00 81 must NOT touch state->handbrake */
+    can_frame_t frame_220 = {
+        .id = 0x220, .dlc = 2,
+        .data = {0x00, 0x81}
+    };
+    can_router_process_can(&frame_220);
+    TEST_ASSERT_FALSE_MESSAGE(state->handbrake, "0x220 must not set handbrake");
+
+    /* Pull handbrake: 0x128 B0[5] (0x20) = 1 */
+    can_frame_t frame_128 = {
+        .id = 0x128, .dlc = 8,
+        .data = {0x20, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}
+    };
+    can_router_process_can(&frame_128);
+    TEST_ASSERT_TRUE_MESSAGE(state->handbrake, "0x128 B0=0x20 must assert handbrake");
+
+    /* Subsequent real-car 0x036 with B1=0x00 must NOT clear handbrake */
+    frame_036.data[1] = 0x00;
+    can_router_process_can(&frame_036);
+    TEST_ASSERT_TRUE_MESSAGE(state->handbrake, "0x036 B1=0x00 must not overwrite 0x128 handbrake");
+
+    /* Verify Cmd 0xEB Byte 0 Bit 3 (0x08) and Cmd 0x1A Byte 1 Bit 3 (0x08) reflect handbrake=true */
+    uint8_t out_buf[20];
+    size_t len = build_hiworld_telemetry_eb(state, out_buf, sizeof(out_buf));
+    TEST_ASSERT_EQUAL_UINT32(17, len);
+    TEST_ASSERT_TRUE((out_buf[4] & 0x08U) != 0U);
+
+    len = build_hiworld_telemetry_1a(state, out_buf, sizeof(out_buf));
+    TEST_ASSERT_EQUAL_UINT32(17, len);
+    TEST_ASSERT_TRUE((out_buf[5] & 0x08U) != 0U);
+
+    /* Release handbrake: 0x128 B0[5] (0x20) = 0 */
+    frame_128.data[0] = 0x00;
+    can_router_process_can(&frame_128);
+    TEST_ASSERT_FALSE_MESSAGE(state->handbrake, "0x128 B0=0x00 must clear handbrake");
+
+    len = build_hiworld_telemetry_eb(state, out_buf, sizeof(out_buf));
+    TEST_ASSERT_EQUAL_UINT32(17, len);
+    TEST_ASSERT_TRUE((out_buf[4] & 0x08U) == 0U);
 }

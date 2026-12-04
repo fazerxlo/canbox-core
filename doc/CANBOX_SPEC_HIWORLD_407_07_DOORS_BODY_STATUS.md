@@ -18,7 +18,7 @@ The Peugeot 407 BSI broadcasts body opening events and physical microswitch cont
 > [!IMPORTANT]
 > **Single-Authority Isolation Across `0x220`, `0x036`, and `0x0F6`:**
 > - **Doors (`0x220` only):** Frame `0x036` Byte 0 carries internal BSI power state bits (e.g. `0x15` or `0x0E`) and **must not** be decoded as door switches. Door status is exclusively decoded from `0x220`.
-> - **Handbrake (`0x036` only):** Handbrake status (`state->handbrake`) is decoded exclusively from `0x036` Byte 1 Bit 0 (`0x01`). `0x220` passes `NULL` for handbrake so door frames never collide with `0x036`.
+> - **Handbrake (`0x128` only):** Handbrake status (`state->handbrake`) is decoded exclusively from `0x128` (`SIGNALISATION_COMBINES`) Byte 0 Bit 5 (`0x20`, active-high: `1` = pulled, `0` = released; verified on Peugeot 407 where `0x036` B1 remains `0x00` and `0x220` remains `00 80`). Neither `0x036` nor `0x220` (`NULL` handbrake arg) modifies `state->handbrake`.
 > - **Ignition & Reverse Gear (`0x0F6` primary, `0x036` fallback):** Once `0x0F6` (`s_have_0f6`) is observed on the bus, `0x0F6` is the sole authority for `state->ignition_on` and `state->reverse_gear`. `0x036` only updates those two fields as a fallback when `0x0F6` is absent.
 > - **Dash Illumination / `GPIO_PIN_ILL_OUT` (`0x036` only):** Hardware illumination output (`GPIO_PIN_ILL_OUT`) is derived strictly from `0x036` Byte 3 Bit 5 (`0x20`, `state->lights.illumination`), never OR-ed with `0x128` `headlights` or `side_light` (prevents daytime DRL with `0x128 B4=0x40` and `0x036 B3=0x0F` from forcing the Head Unit into permanent dark mode).
 

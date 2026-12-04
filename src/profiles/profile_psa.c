@@ -136,6 +136,10 @@ static void psa_decode_wheel_keys_0x128(const can_frame_t *frame, vehicle_state_
     /* PSA CAN 0x128 (SIGNALISATION_COMBINES) carries instrument cluster warning and
      * exterior lighting indicator lamps. Steering wheel / stalk keys are decoded
      * exclusively from 0x21F and 0x221 so periodic 0x128 frames never overwrite held keys. */
+    if (frame->dlc >= 1) {
+        /* Byte 0 Bit 5 (0x20): Parking brake / handbrake warning lamp (1=pulled, 0=released) */
+        state->handbrake = (frame->data[0] & (1U << 5)) != 0;
+    }
     if (frame->dlc >= 5) {
         uint8_t light_flags = frame->data[4];
         state->lights.side_light = (light_flags & (1 << 7)) != 0;
@@ -209,7 +213,7 @@ static void psa_decode_ignition_reverse_0x036(const can_frame_t *frame, vehicle_
 
     s_reverse_from_036 = (frame->data[1] & (1 << 7)) != 0;
     state->reverse_gear = s_have_0f6 ? s_reverse_from_0f6 : s_reverse_from_036;
-    state->handbrake    = (frame->data[1] & (1 << 0)) != 0;
+    /* Handbrake is decoded exclusively from 0x128 B0[5] (0x20); 0x036 B1 is always 0x00 on 407. */
 
     if (frame->dlc >= 3) {
         state->economy_mode = (frame->data[2] & 0x80) != 0;
