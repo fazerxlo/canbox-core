@@ -17,8 +17,8 @@ void hal_can_native_clear_sent_frame(void);
  * Vehicle Alerts & Diagnostic Journal Verification Tests
  * -------------------------------------------------------------------------- */
 void test_peugeot_407_alert_single_abs(void) {
-    /* CAN 0x1A1: POPUP_ACTIVE=1, CAN_ALARM_ID=0x006C (ABS Fault), DISPLAY=1 (0x80), PRIORITY=3 (0x30), SOUND=2 (0x02) -> 0xB2 */
-    const uint8_t can_data[8] = { 0x80, 0x6C, 0xB2, 0x00, 0x00, 0x00, 0x00, 0x00 };
+    /* CAN 0x1A1: POPUP_ACTIVE=1, CAN_ALARM_ID=0x006A (ABS Fault), DISPLAY=1 (0x80), SOUND=2 (0x02) -> 0xB2 */
+    const uint8_t can_data[8] = { 0x80, 0x6A, 0xB2, 0x00, 0x00, 0x00, 0x00, 0x00 };
     vehicle_alert_item_t alert;
     memset(&alert, 0, sizeof(alert));
 
@@ -26,21 +26,20 @@ void test_peugeot_407_alert_single_abs(void) {
 
     TEST_ASSERT_TRUE(alert.is_active);
     TEST_ASSERT_TRUE(alert.display_req);
-    TEST_ASSERT_EQUAL_HEX16(0x006C, alert.can_alarm_id);
+    TEST_ASSERT_EQUAL_HEX16(0x006A, alert.can_alarm_id);
     TEST_ASSERT_EQUAL_HEX16(PSA_HIWORLD_ALERT_ABS, alert.alert_code);
-    TEST_ASSERT_EQUAL_UINT8(3, alert.severity);
+    TEST_ASSERT_EQUAL_UINT8(1, alert.severity); /* RT4 mmi_alerts.out SERVICE (1) */
     TEST_ASSERT_EQUAL_UINT8(2, alert.chime_id);
 
     /* Serialize Hiworld single alert frame */
     uint8_t out[16];
     size_t len = build_hiworld_alert_single(&alert, out, sizeof(out));
     TEST_ASSERT_EQUAL_size_t(10, len);
-    /* CS = (0x02 + 0x42 + 0x00 + 0x69 - 1) & 0xFF = 0xAC */
 }
 
 void test_peugeot_407_alert_single_suspension(void) {
-    /* CAN 0x1A1: POPUP_ACTIVE=1, CAN_ALARM_ID=0x009E (Suspension 90km/h), DISPLAY=1, PRIORITY=2, SOUND=1 */
-    const uint8_t can_data[8] = { 0x80, 0x9E, 0xA1, 0x00, 0x00, 0x00, 0x00, 0x00 };
+    /* CAN 0x1A1: POPUP_ACTIVE=1, CAN_ALARM_ID=0x0011 (Suspension max 90km/h), DISPLAY=1, SOUND=1 */
+    const uint8_t can_data[8] = { 0x80, 0x11, 0xA1, 0x00, 0x00, 0x00, 0x00, 0x00 };
     vehicle_alert_item_t alert;
     memset(&alert, 0, sizeof(alert));
 
@@ -48,31 +47,29 @@ void test_peugeot_407_alert_single_suspension(void) {
 
     TEST_ASSERT_TRUE(alert.is_active);
     TEST_ASSERT_TRUE(alert.display_req);
-    TEST_ASSERT_EQUAL_HEX16(0x009E, alert.can_alarm_id);
+    TEST_ASSERT_EQUAL_HEX16(0x0011, alert.can_alarm_id);
     TEST_ASSERT_EQUAL_HEX16(PSA_HIWORLD_ALERT_SUSPENSION_90KMH, alert.alert_code);
 
     uint8_t out[16];
     size_t len = build_hiworld_alert_single(&alert, out, sizeof(out));
     TEST_ASSERT_EQUAL_size_t(10, len);
-    /* CS = (0x02 + 0x42 + 0x00 + 0x6B - 1) & 0xFF = 0xAE */
 }
 
 void test_peugeot_407_alert_single_low_fuel(void) {
-    /* CAN 0x1A1: POPUP_ACTIVE=1, CAN_ALARM_ID=0x000D (Low Fuel), DISPLAY=1, PRIORITY=2, SOUND=1 */
-    const uint8_t can_data[8] = { 0x80, 0x0D, 0xA1, 0x00, 0x00, 0x00, 0x00, 0x00 };
+    /* CAN 0x1A1: POPUP_ACTIVE=1, CAN_ALARM_ID=0x00E0 (Fuel level low.), DISPLAY=1, SOUND=1 */
+    const uint8_t can_data[8] = { 0x80, 0xE0, 0xA1, 0x00, 0x00, 0x00, 0x00, 0x00 };
     vehicle_alert_item_t alert;
     memset(&alert, 0, sizeof(alert));
 
     psa_decode_alert_message_0x1a1(can_data, 8, &alert);
 
     TEST_ASSERT_TRUE(alert.is_active);
-    TEST_ASSERT_EQUAL_HEX16(0x000D, alert.can_alarm_id);
+    TEST_ASSERT_EQUAL_HEX16(0x00E0, alert.can_alarm_id);
     TEST_ASSERT_EQUAL_HEX16(PSA_HIWORLD_ALERT_LOW_FUEL, alert.alert_code);
 
     uint8_t out[16];
     size_t len = build_hiworld_alert_single(&alert, out, sizeof(out));
     TEST_ASSERT_EQUAL_size_t(10, len);
-    /* CS = (0x02 + 0x42 + 0x00 + 0x01 - 1) & 0xFF = 0x44 */
 
     /* Test clear alert: POPUP_ACTIVE = 0 */
     const uint8_t clear_data[8] = { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
@@ -90,12 +87,12 @@ void test_peugeot_407_alert_journal_multi(void) {
     uint8_t  out_count = 0;
     memset(out_codes, 0, sizeof(out_codes));
 
-    /* Journal test payload:
-     * Byte 0: 0x40 (Bit 1 = Engine Overheat -> Alarm Index 0x07 -> CAN 0x0001 -> Hiworld 0x0003)
-     * Byte 4: 0xC0 (Bit 32 = ABS -> Alarm Index 0x16 -> CAN 0x006C -> Hiworld 0x0069,
-     *               Bit 33 = DPF -> Alarm Index 0x1A -> CAN 0x006F -> Hiworld 0x0064)
+    /* Journal test payload (RT4 SW 8.31 Alarm_BitToIndex_Tab):
+     * Byte 0: 0x40 (Bit  1 -> idx 0x07 -> CAN 0x0001 -> ENGINE_TEMP)
+     * Byte 3: 0x30 (Bit 26 -> idx 0x15 -> CAN 0x006A -> ABS,
+     *               Bit 27 -> idx 0x08 -> CAN 0x000F -> DPF)
      */
-    const uint8_t ff_data[8]  = { 0x10, 0x15, 0x40, 0x00, 0x00, 0x00, 0xC0, 0x00 };
+    const uint8_t ff_data[8]  = { 0x10, 0x15, 0x40, 0x00, 0x00, 0x30, 0x00, 0x00 };
     const uint8_t cf1_data[8] = { 0x21, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
     const uint8_t cf2_data[8] = { 0x22, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
     const uint8_t cf3_data[8] = { 0x23, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
@@ -114,10 +111,6 @@ void test_peugeot_407_alert_journal_multi(void) {
     uint8_t out[80];
     size_t len = build_hiworld_alerts_summary(out_codes, out_count, out, sizeof(out));
     TEST_ASSERT_EQUAL_size_t(24, len);
-    /* Check padding to 24 payload bytes */
-    for (int i = 14; i < 28; i++) {
-    }
-    /* CS = (0x18 + 0x42 + 3 + 3 + 0x69 + 0x64 - 1) & 0xFF = 0x2C */
 }
 
 void test_peugeot_407_alert_journal_clear(void) {
@@ -152,11 +145,11 @@ void test_peugeot_407_alert_router_pipeline_and_query(void) {
     can_router_init();
     hu_protocol_set_active(HU_PROTOCOL_HIWORLD);
 
-    /* 1. Feed single alert frame (CAN 0x1A1, ABS fault) */
+    /* 1. Feed single alert frame (CAN 0x1A1, ABS fault 0x006A) */
     can_frame_t frame_abs = {
         .id = PSA_CAN_ID_ALERT_MESSAGE,
         .dlc = 8,
-        .data = { 0x80, 0x6C, 0xF2, 0x00, 0x00, 0x00, 0x00, 0x00 }
+        .data = { 0x80, 0x6A, 0xF2, 0x00, 0x00, 0x00, 0x00, 0x00 }
     };
     can_router_process_can(&frame_abs);
 
@@ -174,8 +167,8 @@ void test_peugeot_407_alert_router_pipeline_and_query(void) {
     st = can_router_get_state();
     TEST_ASSERT_FALSE(st->alerts.realtime_alert.is_active);
 
-    /* 3. Feed multi-frame journal sequence (Initial Scan: 3 active faults) */
-    can_frame_t f_ff = { .id = PSA_CAN_ID_ALERT_JOURNAL, .dlc = 8, .data = { 0x10, 0x15, 0x40, 0x00, 0x00, 0x00, 0xC0, 0x00 } };
+    /* 3. Feed multi-frame journal sequence (Initial Scan: 3 active faults: 0x0001, 0x006A, 0x000F) */
+    can_frame_t f_ff = { .id = PSA_CAN_ID_ALERT_JOURNAL, .dlc = 8, .data = { 0x10, 0x15, 0x40, 0x00, 0x00, 0x30, 0x00, 0x00 } };
     can_frame_t f_c1 = { .id = PSA_CAN_ID_ALERT_JOURNAL, .dlc = 8, .data = { 0x21, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 } };
     can_frame_t f_c2 = { .id = PSA_CAN_ID_ALERT_JOURNAL, .dlc = 8, .data = { 0x22, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 } };
     can_frame_t f_c3 = { .id = PSA_CAN_ID_ALERT_JOURNAL, .dlc = 8, .data = { 0x23, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF } };
@@ -289,25 +282,39 @@ void test_peugeot_407_alert_journal_block_multiplexed_real_log(void) {
     TEST_ASSERT_FALSE(psa_process_journal_0x120(&ctx, blk2, 8, out_codes, &out_count));
     TEST_ASSERT_TRUE(psa_process_journal_0x120(&ctx, blk1, 8, out_codes, &out_count));
 
-    /* Verify parsed alerts from real dump */
-    TEST_ASSERT_EQUAL_UINT8(9, out_count);
+    /* Verify parsed alerts from real bench dump (RT4 SW 8.31 Alarm_BitToIndex_Tab):
+     * bit  3 -> 0x0008 (Braking system faulty)
+     * bit 22 -> 0x00E0 (Fuel level low)
+     * bit 23 -> 0x0078 (Airbag/pretensioner faulty)
+     * bit 37 -> 0x0083 (Immobiliser faulty)
+     * bits 52, 148..151 -> 0x00E5 (Tyre pressure(s) not monitored, deduplicated)
+     */
+    TEST_ASSERT_EQUAL_UINT8(5, out_count);
     TEST_ASSERT_EQUAL_HEX16(0x0008, out_codes[0].can_alarm_id);
     TEST_ASSERT_EQUAL_HEX16(0x00E0, out_codes[1].can_alarm_id);
     TEST_ASSERT_EQUAL_HEX16(0x0078, out_codes[2].can_alarm_id);
     TEST_ASSERT_EQUAL_HEX16(0x0083, out_codes[3].can_alarm_id);
-    TEST_ASSERT_EQUAL_HEX16(0x007F, out_codes[4].can_alarm_id);
-    TEST_ASSERT_EQUAL_HEX16(0x0130, out_codes[5].can_alarm_id);
-    TEST_ASSERT_EQUAL_HEX16(0x0131, out_codes[6].can_alarm_id);
-    TEST_ASSERT_EQUAL_HEX16(0x00E5, out_codes[7].can_alarm_id);
-    TEST_ASSERT_EQUAL_HEX16(0x0138, out_codes[8].can_alarm_id);
+    TEST_ASSERT_EQUAL_HEX16(0x00E5, out_codes[4].can_alarm_id);
 
     /* Verify mapped Hiworld alert codes */
     TEST_ASSERT_EQUAL_HEX16(PSA_HIWORLD_ALERT_HANDBRAKE, out_codes[0].alert_code);
+    TEST_ASSERT_EQUAL_HEX16(PSA_HIWORLD_ALERT_LOW_FUEL, out_codes[1].alert_code);
     TEST_ASSERT_EQUAL_HEX16(PSA_HIWORLD_ALERT_AIRBAG, out_codes[2].alert_code);
     TEST_ASSERT_EQUAL_HEX16(PSA_HIWORLD_ALERT_IMMOBILIZER, out_codes[3].alert_code);
-    TEST_ASSERT_EQUAL_HEX16(PSA_HIWORLD_ALERT_ANTIPOLLUTION, out_codes[4].alert_code);
-    TEST_ASSERT_EQUAL_HEX16(PSA_HIWORLD_ALERT_AUTO_LIGHTS, out_codes[5].alert_code);
-    TEST_ASSERT_EQUAL_HEX16(PSA_HIWORLD_ALERT_LOW_FUEL, out_codes[8].alert_code);
+    TEST_ASSERT_EQUAL_HEX16(PSA_HIWORLD_ALERT_TPMS_UNDER_FL, out_codes[4].alert_code);
+
+    /* Real-car FL tyre puncture: 0x120 bit 59 (blk2 B0 = 0x10 -> buf[7] bit 4) -> 0x000D STOP */
+    psa_journal_iso_tp_init(&ctx);
+    const uint8_t p_blk1[8] = { 0x7C, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
+    const uint8_t p_blk2[8] = { 0xBC, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
+    const uint8_t p_blk3[8] = { 0xFC, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
+    TEST_ASSERT_FALSE(psa_process_journal_0x120(&ctx, p_blk1, 8, out_codes, &out_count));
+    TEST_ASSERT_FALSE(psa_process_journal_0x120(&ctx, p_blk2, 8, out_codes, &out_count));
+    TEST_ASSERT_TRUE(psa_process_journal_0x120(&ctx, p_blk3, 8, out_codes, &out_count));
+    TEST_ASSERT_EQUAL_UINT8(1, out_count);
+    TEST_ASSERT_EQUAL_HEX16(0x000D, out_codes[0].can_alarm_id);
+    TEST_ASSERT_EQUAL_UINT8(2, out_codes[0].severity);
+    TEST_ASSERT_EQUAL_HEX16(PSA_HIWORLD_ALERT_TPMS_PUNCTURE_FL, out_codes[0].alert_code);
 }
 
 void test_peugeot_407_alert_diagnostic_cycle_and_toggle_bit(void) {
@@ -338,29 +345,39 @@ void test_peugeot_407_alert_diagnostic_cycle_and_toggle_bit(void) {
     TEST_ASSERT_EQUAL_HEX16(0x00E5, alert.can_alarm_id);
     TEST_ASSERT_EQUAL_HEX16(PSA_HIWORLD_ALERT_TPMS_UNDER_FL, alert.alert_code);
 
-    /* 4. Automatic headlamp lighting activated (CAN 0x0130): toggle = 1, display_req = 1 */
-    const uint8_t can_auto_lights[8] = { 0x81, 0x30, 0xD4, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
+    /* 4. Automatic windscreen wiper deactivated (CAN 0x0130): toggle = 1, display_req = 1 */
+    const uint8_t can_auto_wipers[8] = { 0x81, 0x30, 0xD4, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
     memset(&alert, 0, sizeof(alert));
-    psa_decode_alert_message_0x1a1(can_auto_lights, 8, &alert);
+    psa_decode_alert_message_0x1a1(can_auto_wipers, 8, &alert);
     TEST_ASSERT_TRUE(alert.is_active);
     TEST_ASSERT_EQUAL_HEX16(0x0130, alert.can_alarm_id);
-    TEST_ASSERT_EQUAL_HEX16(PSA_HIWORLD_ALERT_AUTO_LIGHTS, alert.alert_code);
-
-    /* 5. Fuel level too low (CAN 0x0138): toggle = 1, display_req = 1 */
-    const uint8_t can_low_fuel_138[8] = { 0x81, 0x38, 0xD4, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
-    memset(&alert, 0, sizeof(alert));
-    psa_decode_alert_message_0x1a1(can_low_fuel_138, 8, &alert);
-    TEST_ASSERT_TRUE(alert.is_active);
-    TEST_ASSERT_EQUAL_HEX16(0x0138, alert.can_alarm_id);
-    TEST_ASSERT_EQUAL_HEX16(PSA_HIWORLD_ALERT_LOW_FUEL, alert.alert_code);
-
-    /* 6. Automatic screen wipe deactivated (CAN 0x0139): toggle = 0, display_req = 1 */
-    const uint8_t can_auto_wipers_139[8] = { 0x01, 0x39, 0xD4, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
-    memset(&alert, 0, sizeof(alert));
-    psa_decode_alert_message_0x1a1(can_auto_wipers_139, 8, &alert);
-    TEST_ASSERT_TRUE(alert.is_active);
-    TEST_ASSERT_EQUAL_HEX16(0x0139, alert.can_alarm_id);
     TEST_ASSERT_EQUAL_HEX16(PSA_HIWORLD_ALERT_AUTO_WIPERS, alert.alert_code);
+
+    /* 5. Passenger seatbelt unfastened (real car capture: 80 D2 85 02): RT4 MDF target (B2 bit 7 = 1) */
+    const uint8_t can_seatbelt_fr[8] = { 0x80, 0xD2, 0x85, 0x02, 0x00, 0x00, 0x00, 0x00 };
+    memset(&alert, 0, sizeof(alert));
+    psa_decode_alert_message_0x1a1(can_seatbelt_fr, 8, &alert);
+    TEST_ASSERT_TRUE(alert.is_active);
+    TEST_ASSERT_EQUAL_HEX16(0x00D2, alert.can_alarm_id);
+    TEST_ASSERT_EQUAL_UINT8(3, alert.severity); /* RT4 BELT (3) */
+    TEST_ASSERT_EQUAL_HEX16(PSA_HIWORLD_ALERT_SEATBELT_FR, alert.alert_code);
+
+    /* 6. Cluster-only frames (B2 = 0x41, bit 7 = 0, bit 6 = 1) MUST be ignored (RT4 MDF-only) */
+    const uint8_t can_cluster_puncture[8] = { 0x80, 0x0D, 0x41, 0x10, 0x00, 0x00, 0x00, 0x00 };
+    memset(&alert, 0, sizeof(alert));
+    psa_decode_alert_message_0x1a1(can_cluster_puncture, 8, &alert);
+    TEST_ASSERT_FALSE(alert.is_active);
+
+    const uint8_t can_cluster_0065[8] = { 0x00, 0x65, 0x41, 0x10, 0x00, 0x00, 0x00, 0x00 };
+    memset(&alert, 0, sizeof(alert));
+    psa_decode_alert_message_0x1a1(can_cluster_0065, 8, &alert);
+    TEST_ASSERT_FALSE(alert.is_active);
+
+    /* Inactive RT4 ID (0x0139, Alarm_Index_Active_Tab == 0) MUST be ignored even with B2 bit 7 = 1 */
+    const uint8_t can_inactive_139[8] = { 0x01, 0x39, 0xD4, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
+    memset(&alert, 0, sizeof(alert));
+    psa_decode_alert_message_0x1a1(can_inactive_139, 8, &alert);
+    TEST_ASSERT_FALSE(alert.is_active);
 
     /* 7. Diagnosis in progress (CAN 0x00F0) and completed (CAN 0x00F1) */
     const uint8_t can_diag_prog[8] = { 0x80, 0xF0, 0xD8, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
@@ -437,19 +454,26 @@ void test_peugeot_407_csv_alerts_iteration(void) {
         if (tok_idx < 10) continue;
 
         uint16_t can_id = (uint16_t)strtoul(tokens[3], NULL, 10);
+        int is_rt4_active = atoi(tokens[4]);
 
         if (can_id != 0xFFFF && can_id != 0) {
-            /* 1. Simulate CAN 0x1A1 frame with active display request */
+            /* 1. Simulate CAN 0x1A1 frame with active RT4 MDF display request */
             uint8_t frame_data[8] = {
                 (uint8_t)(((can_id >> 8) & 0x7F) | 0x80), /* Toggle = 1, ID Hi */
                 (uint8_t)(can_id & 0xFF),                 /* ID Lo */
-                0x80 | 0x20 | 0x01,                      /* DispReq=1, Priority=2, Sound=1 */
+                0x80 | 0x01,                              /* DispReq(RT4)=1, Sound=1 */
                 0x00, 0x00, 0x00, 0x00, 0x00
             };
 
             vehicle_alert_item_t alert;
             memset(&alert, 0, sizeof(alert));
             psa_decode_alert_message_0x1a1(frame_data, 8, &alert);
+
+            if (!is_rt4_active) {
+                TEST_ASSERT_FALSE(alert.is_active);
+                alert_count++;
+                continue;
+            }
 
             TEST_ASSERT_TRUE(alert.is_active);
             TEST_ASSERT_TRUE(alert.display_req);
@@ -483,50 +507,46 @@ void test_peugeot_407_csv_alerts_iteration(void) {
 }
 
 void test_peugeot_407_custom_alert_severities_lookup(void) {
-    /* STOP (2) - Major critical faults */
-    TEST_ASSERT_EQUAL_UINT8(2, psa_can_alarm_id_get_severity(0x0001)); /* Engine temp */
-    TEST_ASSERT_EQUAL_UINT8(2, psa_can_alarm_id_get_severity(0x0002)); /* Oil pressure */
-    TEST_ASSERT_EQUAL_UINT8(2, psa_can_alarm_id_get_severity(0x0005)); /* Tyre puncture */
+    /* STOP (2) - RT4 mmi_alerts.out ms_uchPictogramLookupTable */
+    TEST_ASSERT_EQUAL_UINT8(2, psa_can_alarm_id_get_severity(0x0001)); /* Engine temp fault: Stop */
+    TEST_ASSERT_EQUAL_UINT8(2, psa_can_alarm_id_get_severity(0x0005)); /* Engine oil pressure fault: Stop */
     TEST_ASSERT_EQUAL_UINT8(2, psa_can_alarm_id_get_severity(0x0008)); /* Braking system faulty */
-    TEST_ASSERT_EQUAL_UINT8(2, psa_can_alarm_id_get_severity(0x000D)); /* Puncture */
-    TEST_ASSERT_EQUAL_UINT8(2, psa_can_alarm_id_get_severity(0x000F)); /* Brake system */
-    TEST_ASSERT_EQUAL_UINT8(2, psa_can_alarm_id_get_severity(0x0066)); /* Braking system */
+    TEST_ASSERT_EQUAL_UINT8(2, psa_can_alarm_id_get_severity(0x000D)); /* Puncture(s) in tyres detected */
+    TEST_ASSERT_EQUAL_UINT8(2, psa_can_alarm_id_get_severity(0x0066)); /* Braking system faulty */
+    TEST_ASSERT_EQUAL_UINT8(2, psa_can_alarm_id_get_severity(0x006D)); /* Power steering faulty */
+
+    /* BELT (3) - Seat belt warnings */
+    TEST_ASSERT_EQUAL_UINT8(3, psa_can_alarm_id_get_severity(0x00D2)); /* Seat belt(s) not fastened */
+    TEST_ASSERT_EQUAL_UINT8(3, psa_can_alarm_id_get_severity(0x00D3)); /* Rear passenger seat belts */
+    TEST_ASSERT_EQUAL_UINT8(3, psa_can_alarm_id_get_severity(0x00F7)); /* Rear LH seat belt */
 
     /* SERVICE (1) - Faults requiring service */
-    TEST_ASSERT_EQUAL_UINT8(1, psa_can_alarm_id_get_severity(0x0003)); /* Oil level */
-    TEST_ASSERT_EQUAL_UINT8(1, psa_can_alarm_id_get_severity(0x0004)); /* Low tyre pressure */
-    TEST_ASSERT_EQUAL_UINT8(1, psa_can_alarm_id_get_severity(0x000E)); /* Power steering */
-    TEST_ASSERT_EQUAL_UINT8(1, psa_can_alarm_id_get_severity(0x0064)); /* DPF */
-    TEST_ASSERT_EQUAL_UINT8(1, psa_can_alarm_id_get_severity(0x0067)); /* Brake pads */
-    TEST_ASSERT_EQUAL_UINT8(1, psa_can_alarm_id_get_severity(0x0068)); /* Depollution */
-    TEST_ASSERT_EQUAL_UINT8(1, psa_can_alarm_id_get_severity(0x006A)); /* ABS */
-    TEST_ASSERT_EQUAL_UINT8(1, psa_can_alarm_id_get_severity(0x006B)); /* Battery charge */
-    TEST_ASSERT_EQUAL_UINT8(1, psa_can_alarm_id_get_severity(0x006C)); /* Suspension */
-    TEST_ASSERT_EQUAL_UINT8(1, psa_can_alarm_id_get_severity(0x006E)); /* Gearbox */
-    TEST_ASSERT_EQUAL_UINT8(1, psa_can_alarm_id_get_severity(0x006F)); /* DPF */
-    TEST_ASSERT_EQUAL_UINT8(1, psa_can_alarm_id_get_severity(0x0072)); /* Suspension 90km/h */
-    TEST_ASSERT_EQUAL_UINT8(1, psa_can_alarm_id_get_severity(0x0073)); /* Auto gearbox */
-    TEST_ASSERT_EQUAL_UINT8(1, psa_can_alarm_id_get_severity(0x0078)); /* Airbag */
-    TEST_ASSERT_EQUAL_UINT8(1, psa_can_alarm_id_get_severity(0x007E)); /* ABS/ESP */
-    TEST_ASSERT_EQUAL_UINT8(1, psa_can_alarm_id_get_severity(0x007F)); /* Depollution */
-    TEST_ASSERT_EQUAL_UINT8(1, psa_can_alarm_id_get_severity(0x0083)); /* Anti-theft */
-    TEST_ASSERT_EQUAL_UINT8(1, psa_can_alarm_id_get_severity(0x0088)); /* TPMS */
-    TEST_ASSERT_EQUAL_UINT8(1, psa_can_alarm_id_get_severity(0x00E0)); /* TPMS unmonitored */
-    TEST_ASSERT_EQUAL_UINT8(1, psa_can_alarm_id_get_severity(0x00E5)); /* TPMS unmonitored */
-    TEST_ASSERT_EQUAL_UINT8(1, psa_can_alarm_id_get_severity(0x0195)); /* Directional headlamps */
-    TEST_ASSERT_EQUAL_UINT8(1, psa_can_alarm_id_get_severity(0x0202)); /* Auto gearbox */
+    TEST_ASSERT_EQUAL_UINT8(1, psa_can_alarm_id_get_severity(0x0002)); /* Engine oil temp too high */
+    TEST_ASSERT_EQUAL_UINT8(1, psa_can_alarm_id_get_severity(0x0003)); /* Top up coolant level */
+    TEST_ASSERT_EQUAL_UINT8(1, psa_can_alarm_id_get_severity(0x0004)); /* Top up engine oil level */
+    TEST_ASSERT_EQUAL_UINT8(1, psa_can_alarm_id_get_severity(0x000B)); /* Door(s) open */
+    TEST_ASSERT_EQUAL_UINT8(1, psa_can_alarm_id_get_severity(0x000F)); /* Risk of particle filter clogging */
+    TEST_ASSERT_EQUAL_UINT8(1, psa_can_alarm_id_get_severity(0x006A)); /* ABS system faulty */
+    TEST_ASSERT_EQUAL_UINT8(1, psa_can_alarm_id_get_severity(0x006B)); /* ESP/ASR system faulty */
+    TEST_ASSERT_EQUAL_UINT8(1, psa_can_alarm_id_get_severity(0x006C)); /* Suspension faulty */
+    TEST_ASSERT_EQUAL_UINT8(1, psa_can_alarm_id_get_severity(0x006E)); /* Gearbox fault */
+    TEST_ASSERT_EQUAL_UINT8(1, psa_can_alarm_id_get_severity(0x0078)); /* Airbag / pretensioner */
+    TEST_ASSERT_EQUAL_UINT8(1, psa_can_alarm_id_get_severity(0x007F)); /* Depollution system faulty */
+    TEST_ASSERT_EQUAL_UINT8(1, psa_can_alarm_id_get_severity(0x0083)); /* Immobiliser faulty */
+    TEST_ASSERT_EQUAL_UINT8(1, psa_can_alarm_id_get_severity(0x008D)); /* Tyre pressure low */
+    TEST_ASSERT_EQUAL_UINT8(1, psa_can_alarm_id_get_severity(0x00E5)); /* Tyre pressure(s) not monitored */
+    TEST_ASSERT_EQUAL_UINT8(1, psa_can_alarm_id_get_severity(0x0202)); /* Anti-rollback system faulty */
 
     /* INFO (0) - Confirmations, reminders, diagnosis statuses */
-    TEST_ASSERT_EQUAL_UINT8(0, psa_can_alarm_id_get_severity(0x000A)); /* Black ice */
-    TEST_ASSERT_EQUAL_UINT8(0, psa_can_alarm_id_get_severity(0x000C)); /* Handbrake */
-    TEST_ASSERT_EQUAL_UINT8(0, psa_can_alarm_id_get_severity(0x0061)); /* Service due */
-    TEST_ASSERT_EQUAL_UINT8(0, psa_can_alarm_id_get_severity(0x0069)); /* ESP off */
+    TEST_ASSERT_EQUAL_UINT8(0, psa_can_alarm_id_get_severity(0x000C)); /* Tyre pressure low (legacy) */
+    TEST_ASSERT_EQUAL_UINT8(0, psa_can_alarm_id_get_severity(0x0061)); /* Handbrake on */
+    TEST_ASSERT_EQUAL_UINT8(0, psa_can_alarm_id_get_severity(0x00D8)); /* Risk of black ice */
+    TEST_ASSERT_EQUAL_UINT8(0, psa_can_alarm_id_get_severity(0x00E0)); /* Fuel level low */
     TEST_ASSERT_EQUAL_UINT8(0, psa_can_alarm_id_get_severity(0x00F0)); /* Diag in progress */
     TEST_ASSERT_EQUAL_UINT8(0, psa_can_alarm_id_get_severity(0x00F1)); /* Diag complete */
-    TEST_ASSERT_EQUAL_UINT8(0, psa_can_alarm_id_get_severity(0x0130)); /* Auto lights */
-    TEST_ASSERT_EQUAL_UINT8(0, psa_can_alarm_id_get_severity(0x0131)); /* Child safety */
-    TEST_ASSERT_EQUAL_UINT8(0, psa_can_alarm_id_get_severity(0x0138)); /* Low fuel */
-    TEST_ASSERT_EQUAL_UINT8(0, psa_can_alarm_id_get_severity(0x0139)); /* Auto wipers */
+    TEST_ASSERT_EQUAL_UINT8(0, psa_can_alarm_id_get_severity(0x0130)); /* Auto wipers deactivated */
+    TEST_ASSERT_EQUAL_UINT8(0, psa_can_alarm_id_get_severity(0x0131)); /* Auto lights activated */
+    TEST_ASSERT_EQUAL_UINT8(0, psa_can_alarm_id_get_severity(0x0138)); /* Child safety deactivated */
 }
 
 void test_peugeot_407_custom_cockpit_check_sequence(void) {
@@ -545,15 +565,16 @@ void test_peugeot_407_custom_cockpit_check_sequence(void) {
     const uint8_t exp_step1[10] = { 0x5A, 0xA5, 0x05, 0xEA, 0x00, 0xF0, 0xC0, 0x00, 0x00, 0x9E };
     TEST_ASSERT_EQUAL_HEX8_ARRAY(exp_step1, out, 10);
 
-    /* Step 2: Rolling Alert 0x0008 (Braking system faulty) - Spec Section 4.1 Step 2 */
+    /* Step 2: Rolling Alert 0x0008 (Braking system faulty, RT4 STOP severity = 2 -> 0xE0) */
     const uint8_t can_step2[8] = { 0x80, 0x08, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00 };
     memset(&alert, 0, sizeof(alert));
     psa_decode_alert_message_0x1a1(can_step2, 8, &alert);
     TEST_ASSERT_TRUE(alert.is_active);
     TEST_ASSERT_EQUAL_HEX16(0x0008, alert.can_alarm_id);
+    TEST_ASSERT_EQUAL_UINT8(2, alert.severity);
     len = build_hiworld_alert_single(&alert, out, sizeof(out));
     TEST_ASSERT_EQUAL_size_t(10, len);
-    const uint8_t exp_step2[10] = { 0x5A, 0xA5, 0x05, 0xEA, 0x00, 0x08, 0xC0, 0x00, 0x00, 0xB6 };
+    const uint8_t exp_step2[10] = { 0x5A, 0xA5, 0x05, 0xEA, 0x00, 0x08, 0xE0, 0x00, 0x00, 0xD6 };
     TEST_ASSERT_EQUAL_HEX8_ARRAY(exp_step2, out, 10);
 
     /* Step 3: Inter-Alert Blanking (0x0000) - Spec Section 4.1 Step 3 */

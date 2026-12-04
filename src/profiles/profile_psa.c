@@ -247,8 +247,7 @@ static void psa_decode_alert_message_0x1a1_profile(const can_frame_t *frame, veh
     if (!frame || !state) return;
     psa_decode_alert_message_0x1a1(frame->data, frame->dlc, &state->alerts.realtime_alert);
     if (state->alerts.realtime_alert.alert_code == PSA_HIWORLD_ALERT_LOW_FUEL ||
-        state->alerts.realtime_alert.can_alarm_id == 0x000D ||
-        state->alerts.realtime_alert.can_alarm_id == 0x0138) {
+        state->alerts.realtime_alert.can_alarm_id == 0x00E0) {
         state->fuel_low_warning = state->alerts.realtime_alert.is_active;
         state->dirty.telemetry = true;
     }

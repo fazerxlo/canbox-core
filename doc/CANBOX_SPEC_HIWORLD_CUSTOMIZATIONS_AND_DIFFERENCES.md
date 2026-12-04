@@ -43,7 +43,7 @@ This document formally records all customizations, bug fixes, architectural enha
 
 | Subsystem | Commercial Hiworld Adapter | OpenCanbox Core Implementation |
 |---|---|---|
-| **Alert IDs (`0x42`)** | Raw byte passthrough without context; collisions on `0x0008` (Door vs Brake), false door triggers on padding `0xFF` | Context-aware translation to canonical Hiworld codes (`PSA_HIWORLD_ALERT_*`); `door_mask != 0 && door_mask != 0xFF` guards against false door alerts on diagnostic frames |
+| **Alert IDs (`0x42`)** | Raw byte passthrough without context; false cluster-only triggers (`B2 & 0x40`) and inactive IDs | RT4 SW 8.31 table-driven filtering (`B2 & 0x80` MDF-only + `Alarm_Index_Active_Tab`), pictogram severity (`0..3`), and canonical Hiworld code translation (`PSA_HIWORLD_ALERT_*`) |
 | **Custom Alerts (`0xEA`)** | Not supported | Full concurrent transmission of Custom Extended Protocol `Cmd 0xEA` (15-bit native CAN IDs, status byte $D2$, 5-byte records, empty clearance `5A A5 04 EA 00 00 00 00 ED`, CHECK debounce reset via `0x0000`) |
 | **Alert Journal (`0x120`)** | Often omitted or imperfectly decoded | Full Mode A 3-block multiplexed reassembly (`0x7C`, `0xBC`, `0xFC`) + Mode B fallback ISO-TP; 168-bit zero-heap bitmap extractor |
 | **Alert UI Flooding** | Periodic broadcast of 24-byte table triggers continuous floating overlay toasts on Android | Strict edge-triggered single alerts (0 &rarr; 1 transitions only); 24-byte summary sent only on change or `0x2F` query |
@@ -60,20 +60,18 @@ This document formally records all customizations, bug fixes, architectural enha
 
 ### 3.1 Vehicle Health Alerts & Diagnostic Journal (`0x42` / `0xEA` / `0x2F`)
 
-#### A. Diagnostic Cycle & Real-Time Alert Disambiguation (`0x1A1`)
+#### A. Diagnostic Cycle & Real-Time Alert Filtering (`0x1A1`)
 - **Original Adapter & Android HU Limitation:**
-  The commercial box and Android Head Unit (`PeugeotDataController.getWarningString()`) rely on a dedicated sparse-switch for Command `0x42`. Passing raw PSA CAN Alarm IDs (`0x0074`..`0x0085`) causes the Android app to fall back to `unknownInformation` or misfire as Auto Lights (`0x0081`). Furthermore, generic alert `0x0008` arrives with padding `door_mask == 0xFF` or `0x00`, which naive parsers misread as a Front-Left Door open event (`door_mask & 0x01 != 0`).
+  The commercial box and Android Head Unit (`PeugeotDataController.getWarningString()`) rely on a dedicated sparse-switch for Command `0x42`. Passing raw PSA CAN Alarm IDs (`0x0074`..`0x0085`) causes the Android app to fall back to `unknownInformation` or misfire as Auto Lights (`0x0081`). Furthermore, naive decoders trigger on Instrument Cluster-only frames (`B2 & 0x40`, e.g., `0x0065`) or inactive RT4 IDs (`0x0139`), and read `B2[6:4]` as severity instead of the RT4 pictogram lookup table.
 - **OpenCanbox Core:**
-  1. **Canonical Hiworld Code Translation:** `psa_can_alarm_id_to_hiworld_code()` translates native PSA CAN Alarm IDs into canonical Hiworld codes (`PSA_HIWORLD_ALERT_*`) matching the Android APK switch table (`0x0011`..`0x0014` doors, `0x0008` braking error, `0x0069` ABS, `0x0081` auto lights, `0x0083` auto wipers, `0x00F0` airbag, etc.).
-  2. **Door Mask Disambiguation:** Frame `0x1A1` uses Alarm ID `0x0008` for both door alerts and braking system faults. OpenCanbox strictly tests `door_mask != 0 && door_mask != 0xFF`:
-     - If genuine door bits are present (`0x01`, `0x02`, `0x04`, `0x08`, `0x10`), it translates to specific Hiworld door codes (`0x0011` Front Left, `0x0012` Front Right, `0x0013` Rear, `0x0014` Boot).
-     - If `door_mask == 0xFF` or `0x00` (diagnostic padding or brake fault), it maps to `PSA_HIWORLD_ALERT_HANDBRAKE` (`0x0008`), correctly displaying "braking system faulty" on the Android HU without false door alerts.
-  3. **Diagnostic Cycle CAN ID Mappings:**
-     - `0x007E` -> `PSA_HIWORLD_ALERT_ANTIPOLLUTION` (`0x0068`)
-     - `0x0139` -> `PSA_HIWORLD_ALERT_AUTO_WIPERS` (`0x0083`)
-     - `0x00C9` -> `PSA_HIWORLD_ALERT_TPMS_UNDER_FL` (`0x00A0`)
-     - `0x0078` -> `PSA_HIWORLD_ALERT_AIRBAG` (`0x00F0`)
-  4. **Dual-Trigger State Tracking:** An alert is recognized as active when `(display_req || popup_active) && can_alarm_id != 0`. It is cleared only when both flags drop to 0 or `can_alarm_id == 0`.
+  1. **RT4 SW 8.31 MDF-Only & Active-Table Gating:** Matches `Fp_Network_CAN.out get_alarm_index()`: requires `B2 & 0x80` (MDF target; ignores cluster-only `B2 & 0x40`), resolves the 15-bit CAN Alarm ID via `Alarm_IndexToPointer_Tab`, and drops unmapped or inactive entries (`Alarm_Index_Active_Tab[idx] == 0`).
+  2. **RT4 Pictogram Severity:** Severity (`0=INFO`, `1=SERVICE`, `2=STOP`, `3=BELT`) is looked up directly from `Alarm_Index_Pictogram_Tab` (`mmi_alerts.out ms_uchPictogramLookupTable`), with `0x00F0`/`0x00F1` forced to `INFO (0)`.
+  3. **Canonical Hiworld Code Translation (`Cmd 0x42`):** `psa_can_alarm_id_to_hiworld_code()` translates native PSA CAN Alarm IDs into canonical Hiworld codes (`PSA_HIWORLD_ALERT_*`) matching the Android APK switch table:
+     - `0x006A` -> `PSA_HIWORLD_ALERT_ABS` (`0x0069`), `0x006B` -> `PSA_HIWORLD_ALERT_ESP` (`0x000F`), `0x006C` -> `PSA_HIWORLD_ALERT_SUSPENSION_SYSTEM` (`0x006C`), `0x0011` -> `PSA_HIWORLD_ALERT_SUSPENSION_90KMH` (`0x006B`)
+     - `0x007E`/`0x007F`/`0x0080` -> `PSA_HIWORLD_ALERT_ANTIPOLLUTION` (`0x0068`), `0x0078` -> `PSA_HIWORLD_ALERT_AIRBAG` (`0x00F0`), `0x0083` -> `PSA_HIWORLD_ALERT_IMMOBILIZER` (`0x01FA`)
+     - `0x00E0` -> `PSA_HIWORLD_ALERT_LOW_FUEL` (`0x0001`), `0x000D` -> `PSA_HIWORLD_ALERT_TPMS_PUNCTURE_*`, `0x00E5`/`0x008D`/`0x00E8` -> `PSA_HIWORLD_ALERT_TPMS_UNDER_*`
+     - `0x012F`/`0x0130` -> `PSA_HIWORLD_ALERT_AUTO_WIPERS` (`0x0083`), `0x0131`/`0x0132` -> `PSA_HIWORLD_ALERT_AUTO_LIGHTS` (`0x0081`), `0x00D2` -> `PSA_HIWORLD_ALERT_SEATBELT_FL/FR`
+  4. **Toggle-Safe Active Tracking:** `B0[7]` is treated strictly as a sequence toggle bit (never a dismissal flag). An alert is active when `(B2 & 0x80) != 0 && can_alarm_id != 0` and active in `Alarm_Index_Active_Tab`; inter-alert CHECK blanking (`can_alarm_id == 0 && (B2 != 0)`) resets the HU debounce filter.
 
 #### B. Alert Journal Reassembly (`0x120`)
 - **Original Adapter:** Often fails to parse the 3 multiplexed blocks on Peugeot 407.
@@ -81,7 +79,7 @@ This document formally records all customizations, bug fixes, architectural enha
   - Block 1 (`(data[0] >> 6) == 1`, `0x7C`): Bytes 0..6 of 21-byte alert bitfield.
   - Block 2 (`(data[0] >> 6) == 2`, `0xBC`): Bytes 7..13 of 21-byte alert bitfield.
   - Block 3 (`(data[0] >> 6) == 3`, `0xFC`): Bytes 14..20 of 21-byte alert bitfield.
-  - Reverse-lookup mapping from bit index to CAN alarm ID via `Alarm_BitToIndex_Tab` and `Alarm_IndexToPointer_Tab`.
+  - Reverse-lookup mapping from bit index to CAN alarm ID via RT4 SW 8.31 `Alarm_BitToIndex_Tab`, `Alarm_Index_Active_Tab`, `Alarm_IndexToPointer_Tab`, and `Alarm_Index_Pictogram_Tab`.
 
 #### C. Custom Extended Alert Protocol (`Cmd 0xEA`) & Independent Transmission Architecture
 - **Motivation:**
@@ -93,7 +91,7 @@ This document formally records all customizations, bug fixes, architectural enha
   - `HIWORLD_ENABLE_ALERT_0X42` (default: `0`): Disabled by default so that only `0xEA` is transmitted without buffer concatenation. Set `-DHIWORLD_ENABLE_ALERT_0X42=1` when compiling for legacy head units requiring `0x42`.
 - **Custom Extended `Cmd 0xEA` Features:**
   - **Single Toast Popups (`Len = 0x05`):** Carries the 15-bit PSA CAN alarm ID with control byte $D2$. $D2$ formats both Bit 7 (`0x80` Active) and Bit 6 (`0x40` Info / Confirmation requirement `mInfo`), ensuring the toast popup displays without polluting `activeAlerts`.
-  - **Summary Tables (`Len = 4 + 5*N`):** Synthesized from CAN `0x120` with 5-byte records containing alert ID, severity (`STOP` 2, `SERVICE` 1, `INFO` 0), category, and detail parameters.
+  - **Summary Tables (`Len = 4 + 5*N`):** Synthesized from CAN `0x120` with 5-byte records containing alert ID, RT4 pictogram severity (`INFO` 0, `SERVICE` 1, `STOP` 2, `BELT` 3), category, and detail parameters.
   - **Empty Clearance (`5A A5 04 EA 00 00 00 00 ED`):** Transmitted when all faults clear to blank the diagnostic journal.
   - **Cockpit CHECK Sequence:** Streams Step 1 (`0x00F0` start), rolling faults, Step 3 (`0x0000` inter-alert blanking to reset the Head Unit's debounce filter), and Step 4 (`0x00F1` completion).
   - **Downlink Query `Cmd 0x2F`:** Immediately replies with the cached summary table upon receiving `5A A5 01 2F 00 2F`.

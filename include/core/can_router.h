@@ -143,7 +143,7 @@ typedef vehicle_radar_t radar_state_t;
 typedef struct {
     uint16_t alert_code;    /* 16-bit Hiworld alert code (mOriginalType) */
     uint16_t can_alarm_id;  /* 15-bit PSA CAN alarm ID */
-    uint8_t  severity;      /* 0=Info, 1=Minor, 2=Service, 3=Stop */
+    uint8_t  severity;      /* RT4 pictogram: 0=Info, 1=Service, 2=Stop, 3=Belt */
     uint8_t  chime_id;      /* Acoustic chime index (0..15) */
     uint8_t  door_mask;     /* Door / opening bitfield */
     uint8_t  param_detail;  /* Parameter detail (wheel index, bulb index, etc.) */

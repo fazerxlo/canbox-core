@@ -46,13 +46,15 @@ In Peugeot 407 vehicles equipped with factory infotainment (RD4, RT3, RT4, RT5),
 
 #### Frame Layout:
 
-- **Byte 0 [7] (`ACT`):** `1` = Alert is currently triggered; `0` = Alert acknowledged or cleared.
+- **Byte 0 [7] (`TOGGLE`):** Sequence toggle bit (`1, 0, 1, 0...`); **not** an active/dismissal flag.
 - **Byte 0 [6:0] & Byte 1 (`ALARM_ID`):** 15-bit native PSA Alert Identifier: `((Byte 0 & 0x7F) << 8) | Byte 1`.
-- **Byte 2 [7] (`DISP`):** `1` = Center screen modal popup requested; `0` = Silent update.
-- **Byte 2 [6:4] (`PRI`):** Severity level: `0` = Info, `1` = Minor Caution, `2` = Service, `3` = Critical STOP.
-- **Byte 2 [3:0] (`SOUND`):** Acoustic chime melody index (0..15).
-- **Byte 3 (`PARAM_DOOR_MASK`):** Door bitfield (`0x01`=FL, `0x02`=FR, `0x04`=RL, `0x08`=RR, `0x10`=Boot).
+- **Byte 2 [7] (`DISP_MDF`):** RT4 MDF-only display target (`Fp_Network_CAN.out get_alarm_index`: `B2 & 0x80`). `1` = Center screen modal popup requested; `0` = Not targeted to MDF (or alert cleared).
+- **Byte 2 [6] (`DISP_CLUSTER`):** Instrument Cluster matrix target (`0x40`). Ignored by RT4 / OpenCanbox when `B2[7] == 0`.
+- **Byte 2 [3:0] (`SOUND`):** Acoustic chime melody index (`0..15`).
+- **Byte 3 (`PARAM_DOOR_MASK`):** Door / wheel / seatbelt bitfield (e.g. `0x08`=FL, `0x02`=FR for seatbelt `0x00D2`; `0x08`=FR, `0x04`=RR, `0x02`=RL for TPMS).
 - **Byte 4 (`PARAM_DETAIL`):** Parameter detail (wheel index, bulb index).
+
+> **RT4 SW 8.31 Filtering & Severity:** Incoming `ALARM_ID`s are resolved via `Alarm_IndexToPointer_Tab[208]` and gated by `Alarm_Index_Active_Tab[idx] == 1` (unmapped or inactive IDs such as cluster-only `0x0065` or inactive `0x0139` are ignored). Severity is **not** taken from CAN `B2[6:4]`; it is looked up from `Alarm_Index_Pictogram_Tab[idx]` (`mmi_alerts.out ms_uchPictogramLookupTable`: `0=INFO`, `1=SERVICE`, `2=STOP`, `3=BELT`, with `0x00F0`/`0x00F1` forced to `0=INFO`).
 
 ---
 
@@ -67,7 +69,7 @@ In Peugeot 407 vehicles equipped with factory infotainment (RD4, RT3, RT4, RT5),
   3. **Block 3 (`(data[0] >> 6) == 3`, e.g. `0xFC`):** `data[1..7]` &rarr; bytes 14..20 of 21-byte alert bitfield.
   *(A fallback ISO-TP multi-frame decoder with `0x10`, `0x21..0x23` is also supported for synthetic test runners).*
 
-Each set bit `k` in `[0..167]` is mapped to an internal `Alarm_Index` (`0x00..0xCF`) via `Alarm_BitToIndex_Tab[k]` (verified RT4 `Fp_Network_CAN.out` entries: bit `37 -> 0x0083`, `52 -> 0x007F`, `148 -> 0x0130`, `149 -> 0x0131`, `0x00F0` = `"Diagnosis in progress"`), then resolved to a 15-bit CAN Alarm ID via `Alarm_IndexToPointer_Tab[alarm_idx]`. **Critical rule:** Never index `0x1A1` (`((B0 & 0x7F) << 8) | B1`) by RT4 internal `Alarm_Index` — always index strictly by 15-bit CAN Alarm ID against `doc/RT4_CAN_ALERTS_0x1A1.csv` (208 entries).
+Each set bit `k` in `[0..167]` is mapped to an internal `Alarm_Index` (`0x00..0xCF`) via RT4 SW 8.31 `Alarm_BitToIndex_Tab[k]` (verified `Fp_Network_CAN.out .rodata+0x4958` entries: bit `1 -> 0x0001` Engine temp, bit `22 -> 0x00E0` Fuel level low, bit `25 -> 0x007F` Depollution, bit `26 -> 0x006A` ABS, bit `27 -> 0x000F` DPF clogging, bit `37 -> 0x0083` Immobiliser, bit `52`/`148..151 -> 0x00E5` TPMS unmonitored), gated by `Alarm_Index_Active_Tab[alarm_idx] == 1`, then resolved to a 15-bit CAN Alarm ID via `Alarm_IndexToPointer_Tab[alarm_idx]` and pictogram severity via `Alarm_Index_Pictogram_Tab[alarm_idx]`. **Critical rule:** Never index `0x1A1` (`((B0 & 0x7F) << 8) | B1`) by RT4 internal `Alarm_Index` — always index strictly by 15-bit CAN Alarm ID against `doc/RT4_CAN_ALERTS_0x1A1.csv` (208 entries).
 
 ---
 
@@ -129,10 +131,11 @@ Transmitted for real-time driver notifications, toast popups, alert dismissals, 
 - **Bit 6 (`0x40`) — INFO / Display Confirmation Flag:**
   - Mandatory requirement in `PsaExtendedAlertManager` (`mInfo = (D2 & 0x40) != 0`). If Bit 6 is 0, the Head Unit ignores the popup.
   - Active single alerts set both Bit 7 and Bit 6: `0xC0 | ((severity & 0x03) << 4) | (chime_id & 0x0F)`.
-- **Bits 5..4 (`0x30`) — SEVERITY Level:**
+- **Bits 5..4 (`0x30`) — SEVERITY / Pictogram Level (`Alarm_Index_Pictogram_Tab`):**
   - `00` (`0x00`): **INFO** (Informational notifications, reminders, cockpit CHECK steps).
   - `01` (`0x10`): **SERVICE** (Minor/major vehicle faults with dashboard SERVICE LED).
   - `10` (`0x20`): **STOP** (Critical major faults with dashboard STOP LED).
+  - `11` (`0x30`): **BELT** (Seatbelt unfastened pictogram, e.g. `0x00D2`, `0x00D3`, `0x00F7`..`0x00F9`).
 - **Bits 3..0 (`0x0F`) — SOUND_ID:**
   - Acoustic chime index requested from vehicle BSI (0..15).
 
@@ -173,7 +176,7 @@ Transmitted when all faults in the BSI journal are cleared ($N = 0$):
 When the driver initiates the dashboard **CHECK** diagnostic routine via button or wiper stalk, `canbox-core` coordinates the rolling status messages and diagnostic log update:
 
 - **Step 1: Start of Diagnosis (`0x00F0`):** `5A A5 05 EA 00 F0 C0 00 00 9E` (Resets journal, shows status toast).
-- **Step 2: Single Rolling Alerts (e.g. `0x0008`):** `5A A5 05 EA 00 08 C0 00 00 B6` (Shows modal toast without polluting journal).
+- **Step 2: Single Rolling Alerts (e.g. `0x0008`, STOP severity `2` $\to$ `0xE0`):** `5A A5 05 EA 00 08 E0 00 00 D6` (Shows modal toast without polluting journal).
 - **Step 3: Inter-Alert Blanking (`0x0000`):** `5A A5 05 EA 00 00 C0 00 00 AE` (Resets `lastSingleAlertCode = 0` debounce filter).
 - **Step 4: End of Diagnosis (`0x00F1`):** `5A A5 05 EA 00 F1 C0 00 00 9F` (Locks session, shows completion toast).
 
@@ -190,75 +193,47 @@ When the user opens the **Diagnostic information** screen (`DignosticFrgment.onR
 # 4. Master Signal & Alert ID Mapping Table
 The Android Head Unit (`PeugeotDataController.getWarningString`) incorporates a sparse-switch for Command `0x42` that expects canonical Hiworld alert codes (`PSA_HIWORLD_ALERT_*`). In `canbox-core`, `psa_can_alarm_id_to_hiworld_code()` maps native PSA CAN Alarm IDs to their corresponding Hiworld wire codes:
 
-| Fault Condition / Event | PSA CAN ID (`0x1A1`/`0x120`) | Hiworld Wire Code (`mOriginalType`) | Android Localized Resource | Canonical RT4 / Car Display Text |
+| Fault Condition / Event | PSA CAN ID (`0x1A1`/`0x120`) | Hiworld Wire Code (`mOriginalType`) | RT4 Pictogram Severity | Canonical RT4 / Car Display Text (`doc/RT4_CAN_ALERTS_0x1A1.csv`) |
 |---|---|---|---|---|
-| **Diagnosis In Progress** | `0x00F0` (240) | `0x00F0` | Default branch | **Diagnosis in progress...** |
-| **Braking System Faulty** | `0x0008` (8) | `0x0008` (`PSA_HIWORLD_ALERT_HANDBRAKE`) | `brakingError` (`0x7f0b03ce`) | **Braking system faulty** |
-| **Brake System Failure (STOP)** | `0x000F` (15) | `0x0008` | `brakingError` | **Brake system faulty** |
-| **Automatic Screen Wipe Deactivated** | `0x0139` (313) | `0x0083` (`PSA_HIWORLD_ALERT_AUTO_WIPERS`) | `autoWiper` (`0x7f0b033b`) | **Automatic screen wipe deactivated** |
-| **Automatic Headlamp Lighting Activated**| `0x0130` (304) | `0x0081` (`PSA_HIWORLD_ALERT_AUTO_LIGHTS`) | `autoLight` (`0x7f0b0337`) | **Automatic headlamp lighting activated** |
-| **Child Safety Deactivated** | `0x0131` (305) | `0x0131` | Default branch | **Child safety deactivated** |
-| **Low Fuel Level** | `0x0138` (312) / `0x000D` | `0x0001` (`PSA_HIWORLD_ALERT_LOW_FUEL`) | `lowFuel` (`0x7f0b07ee`) | **Fuel level low** |
-| **Airbags / Pretensioners Faulty** | `0x0078` (120) | `0x00F0` (`PSA_HIWORLD_ALERT_AIRBAG`) | `airbagFault` (`0x7f0b0244`) | **Airbag(s) or pretensioner seat belt(s) faulty** |
-| **Depollution System Faulty** | `0x007E` / `0x007F` / `0x006E` | `0x0068` (`PSA_HIWORLD_ALERT_ANTIPOLLUTION`) | `depollutionFault` (`0x7f0b0635`) | **Depollution system faulty** |
-| **Electronic Anti-theft Faulty** | `0x0083` (131) | `0x0083` | Default branch | **Electronic anti-theft faulty** |
-| **Tyre Pressures Not Monitored** | `0x00E5` (229) / `0x00C9` | `0x00A0` (`PSA_HIWORLD_ALERT_TPMS_UNDER_FL`) | `tpmsUnder` | **Tyre pressure(s) not monitored** |
-| **Diagnosis Completed** | `0x00F1` (241) | `0x00F1` | Default branch | **Diagnostic completed** |
-| **Engine Overheat (STOP)** | `0x0001` (1) | `0x0001` | `getPsaAlertString(0x1)` | **Engine temperature too high** |
-| **Engine Oil Pressure Low (STOP)** | `0x0002` (2) | `0x0002` | `getPsaAlertString(0x2)` | **Warning, engine oil pressure** |
-| **Check Engine Oil Level** | `0x0003` (3) | `0x0003` | `getPsaAlertString(0x3)` | **Check engine oil level** |
-| **Tyre Pressure(s) Low** | `0x0004` (4) | `0x0004` | `getPsaAlertString(0x4)` | **Tyre pressure(s) low** |
-| **Tyre Puncture Detected (STOP)** | `0x0005` (5) | `0x0005` | `getPsaAlertString(0x5)` | **Tyre puncture(s) detected** |
-| **Risk of Black Ice** | `0x000A` (10) | `0x000A` | `getPsaAlertString(0xA)` | **Risk of black ice** |
-| **Driver Seatbelt Not Fastened** | `0x000B` (11) | `0x000B` | `getPsaAlertString(0xB)` | **Driver's seatbelt not fastened** |
-| **Handbrake Applied (In Motion)** | `0x000C` (12) | `0x000C` | `getPsaAlertString(0xC)` | **Handbrake on !** |
-| **Power Steering Faulty** | `0x000E` (14) | `0x000E` | `getPsaAlertString(0xE)` | **Power steering faulty** |
-| **Brake Pads Worn** | `0x0067` (103) | `0x0067` | `getPsaAlertString(0x67)` | **Brake pads worn** |
-| **ESP System Deactivated** | `0x0069` (105) | `0x0069` | `getPsaAlertString(0x69)` | **ESP system deactivated.** |
-| **ESP / ASR System Faulty** | `0x006A` (106) | `0x006A` | `getPsaAlertString(0x6A)` | **ESP/ASR system faulty** |
-| **Battery Charge / Alternator** | `0x006B` (107) | `0x006B` | `getPsaAlertString(0x6B)` | **Battery charge faulty** |
-| **ABS Braking System Faulty** | `0x006C` (108) | `0x006C` | `getPsaAlertString(0x6C)` | **ABS braking system faulty** |
-| **DPF / Particle Filter Clogging** | `0x006F` (111) | `0x006F` | `getPsaAlertString(0x6F)` | **Risk of particle filter clogging** |
-| **Suspension Faulty** | `0x0072` (114) | `0x0072` | `getPsaAlertString(0x72)` | **Suspension faulty** |
-| **Automatic Gearbox Faulty** | `0x0073` (115) | `0x0073` | `getPsaAlertString(0x73)` | **Gearbox faulty** |
-| **Front Left Door Open** | `0x0074` (116) | `0x0074` | `getPsaAlertString(0x74)` | **Front left hand door open** |
-| **Battery Low** | `0x0075` (117) | `0x0075` | `getPsaAlertString(0x75)` | **Battery low** |
-| **Roof Screen Not Deployed** | `0x0076` (118) | `0x0076` | `getPsaAlertString(0x76)` | **Impossible to move roof: screen not deployed.** |
-| **Boot Open** | `0x0080` (128) | `0x0080` | `getPsaAlertString(0x80)` | **Boot open** |
-| **Rear Right Door Open** | `0x0081` (129) | `0x0081` | `getPsaAlertString(0x81)` | **Rear right hand door open** |
-| **Bonnet Open** | `0x0083` (131) | `0x0083` | `getPsaAlertString(0x83)` | **Bonnet open** |
-| **Rear Left Door Open** | `0x0084` (132) | `0x0084` | `getPsaAlertString(0x84)` | **Rear left hand door open** |
-| **Front Right Door Open** | `0x0085` (133) | `0x0085` | `getPsaAlertString(0x85)` | **Front right hand door open** |
-| **Immobiliser Faulty** | `0x0083` (131) | `0x0083` | `getAlertText(0x83)` | **Immobiliser faulty** |
-| **Right Rear Sliding Door Faulty** | `0x0086` (134) | `0x0086` | `getAlertText(0x86)` | **Right rear sliding door faulty** |
-| **Left Rear Sliding Door Faulty** | `0x0087` (135) | `0x0087` | `getAlertText(0x87)` | **Left rear sliding door faulty.** |
-| **Speed Control System Faulty** | `0x006F` (111) | `0x006F` | `getAlertText(0x6F)` | **Speed control system faulty.** |
-| **More Than One Door Open** | `0x009C` (156) | `0x009C` | `getAlertText(0x9C)` | **More than one door open.** |
-| **Suspension Fault (Max 90 km/h)** | `0x0011` (17) | `0x0011` | `getAlertText(0x11)` | **Suspension faulty max 90 km/h** |
-| **Rain Sensor Faulty** | `0x00CB` (203) | `0x00CB` | `getAlertText(0xCB)` | **Rain sensor faulty** |
-| **Screen Washer Fluid Low** | `0x00DF` (223) | `0x00DF` | `getAlertText(0xDF)` | **Screen washer fluid level low.** |
-| **Handbrake Faulty** | `0x0068` (104) | `0x0068` | `getAlertText(0x68)` | **Handbrake faulty.** |
-| **Remote Key Battery Spent** | `0x00E3` (227) | `0x00E3` | `getAlertText(0xE3)` | **Remote control battery spent.** |
-| **Sidelights Left On** | `0x00E0` (224) | `0x00E0` | `getAlertText(0xE0)` | **Fuel level low** / **Sidelights left on** |
-| **Parking Assistance Faulty** | `0x0088` (136) | `0x0088` | `getAlertText(0x88)` | **Parking assistance system faulty** |
-| **Diagnosis In Progress** | `0x00F0` (240) | `0x00F0` | `getAlertText(0xF0)` | **Diagnosis in progress...** |
-| **Diagnosis Completed** | `0x00F1` (241) | `0x00F1` | `getAlertText(0xF1)` | **Diagnosis completed** |
-| **Rear LH Seatbelt Not Fastened** | `0x00F7` (247) | `0x00F7` | `getAlertText(0xF7)` | **Rear LH seat belt not fastened** |
-| **Rear Center Seatbelt Not Fastened** | `0x00F8` (248) | `0x00F8` | `getAlertText(0xF8)` | **Rear center seat belt not fastened** |
-| **Rear RH Seatbelt Not Fastened** | `0x00F9` (249) | `0x00F9` | `getAlertText(0xF9)` | **Rear RH seat belt not fastened** |
-| **Stop & Start Faulty** | `0x0198` (408) | `0x0198` | `getAlertText(0x198)` | **Stop & Start system faulty** |
-| **Roof Locked (Interlock)** | `0x01FD` (509) | `0x01FD` | `getAlertText(0x1FD)` | **Roof movement impossible: roof locked.** |
-| **Roof Rear Screen Open (Interlock)** | `0x01FF` (511) | `0x01FF` | `getAlertText(0x1FF)` | **Roof operation impossible: rear screen open.** |
-| **Engine Management Faulty** | `0x007E` (126) | `0x007E` | `getAlertText(0x7E)` | **Engine management system faulty** |
-| **Dipped Headlamp Bulb Faulty** | `0x009A` (154) | `0x009A` | `getAlertText(0x9A)` | **Dipped headlamp bulb faulty** |
-| **Main Beam Headlamp Bulb Faulty** | `0x009B` (155) | `0x009B` | `getAlertText(0x9B)` | **Main beam headlamp bulb faulty** |
-| **Left Hand Brake Light Bulb Faulty** | `0x009C` (156) | `0x009C` | `getAlertText(0x9C)` | **Left hand brake light bulb faulty** |
-| **Foglamp Bulb Faulty** | `0x009D` (157) | `0x009D` | `getAlertText(0x9D)` | **Foglamp bulb faulty** |
-| **Direction Indicators Faulty** | `0x009E` (158) | `0x009E` | `getAlertText(0x9E)` | **Direction indicators faulty** |
-| **Left Hand Reversing Light Faulty** | `0x009F` (159) | `0x009F` | `getAlertText(0x9F)` | **Left hand reversing light bulb faulty** |
-| **Sidelamp Bulb Faulty** | `0x00A0` (160) | `0x00A0` | `getAlertText(0xA0)` | **Sidelamp bulb faulty** |
-| **Parking Difficult** | `0x013D` (317) | `0x013D` | `getAlertText(0x13D)` | **Parking difficult** |
-| **Roof Speed Too High** | `0x01F7` (503) | `0x01F7` | `getAlertText(0x1F7)` | **Operation of roof impossible : speed too high.** |
+| **Engine Temperature Fault (STOP)** | `0x0001` (1) | `0x0003` (`PSA_HIWORLD_ALERT_ENGINE_TEMP`) | `2` (STOP) | **Engine temperature fault: Stop the vehicle.** |
+| **Engine Oil Temperature High** | `0x0002` (2) | `0x0004` (`PSA_HIWORLD_ALERT_OIL_PRESSURE`) | `1` (SERVICE) | **Engine oil temperature too high.** |
+| **Top Up Coolant Level** | `0x0003` (3) | `0x0003` (`PSA_HIWORLD_ALERT_ENGINE_TEMP`) | `1` (SERVICE) | **Top up coolant level.** |
+| **Top Up Engine Oil Level** | `0x0004` (4) | `0x0004` (`PSA_HIWORLD_ALERT_OIL_PRESSURE`) | `1` (SERVICE) | **Top up engine oil level.** |
+| **Engine Oil Pressure Fault (STOP)** | `0x0005` (5) | `0x0004` (`PSA_HIWORLD_ALERT_OIL_PRESSURE`) | `2` (STOP) | **Engine oil pressure fault: Stop the vehicle.** |
+| **Braking System Faulty (STOP)** | `0x0008` (8) | `0x0008` (`PSA_HIWORLD_ALERT_HANDBRAKE`) | `2` (STOP) | **Braking system faulty.** |
+| **Door(s) Open** | `0x000B` (11) | `0x000B` (passthrough) | `1` (SERVICE) | **Door(s) open.** |
+| **Tyre Puncture Detected (STOP)** | `0x000D` (13) | `0x009E`..`0x00A0` (`PSA_HIWORLD_ALERT_TPMS_PUNCTURE_*`) | `2` (STOP) | **Puncture(s) in tyres detected.** |
+| **DPF / Particle Filter Clogging** | `0x000F` (15) / `0x0081` (129) | `0x0064` (`PSA_HIWORLD_ALERT_DPF`) | `1` (SERVICE) | **Risk of particle filter clogging: See handbook.** / **Particle filter additive level too low** |
+| **Suspension Fault (Max 90 km/h)** | `0x0011` (17) | `0x006B` (`PSA_HIWORLD_ALERT_SUSPENSION_90KMH`) | `1` (SERVICE) | **Suspension faulty: Max speed 90 km/h** |
+| **Suspension Faulty** | `0x0012` (18) / `0x006C` (108) | `0x006C` (`PSA_HIWORLD_ALERT_SUSPENSION_SYSTEM`) | `1` (SERVICE) | **Suspension faulty.** |
+| **Handbrake On / Faulty** | `0x0061` / `0x0064` / `0x0068` / `0x00D9` | `0x0008` (`PSA_HIWORLD_ALERT_HANDBRAKE`) | `0` (`0x61`/`0xD9`), `1` (`0x64`/`0x68`) | **Handbrake on.** / **Handbrake faulty.** |
+| **Brake Pads Worn** | `0x0067` (103) | `0x0005` (`PSA_HIWORLD_ALERT_BRAKE_FLUID`) | `1` (SERVICE) | **Brake pads worn.** |
+| **ABS System Faulty** | `0x006A` (106) | `0x0069` (`PSA_HIWORLD_ALERT_ABS`) | `1` (SERVICE) | **ABS system faulty.** |
+| **ESP / ASR System Faulty** | `0x006B` (107) | `0x000F` (`PSA_HIWORLD_ALERT_ESP`) | `1` (SERVICE) | **ESP/ASR system faulty.** |
+| **Power Steering Faulty (STOP)** | `0x006D` (109) | `0x006D` (passthrough) | `2` (STOP) | **Power steering faulty.** |
+| **Gearbox Faulty** | `0x006E` (110) / `0x007A` (122) | `0x0067` (`PSA_HIWORLD_ALERT_GEARBOX`) | `1` (SERVICE) | **Gearbox fault: Repair needed.** / **Automatic gearbox faulty** |
+| **Directional Headlamps Faulty** | `0x0076` (118) | `0x000B` (`PSA_HIWORLD_ALERT_DIRECTIONAL_LIGHTS`) | `1` (SERVICE) | **Directional headlamps faulty** |
+| **Airbags / Pretensioners Faulty** | `0x0078` (120) | `0x00F0` (`PSA_HIWORLD_ALERT_AIRBAG`) | `1` (SERVICE) | **Airbag(s) or pretensioner seat belt(s) faulty.** |
+| **Depollution / Engine Management** | `0x007E` (126) / `0x007F` (127) | `0x0068` (`PSA_HIWORLD_ALERT_ANTIPOLLUTION`) | `1` (SERVICE) | **Engine management system faulty** / **Depollution system faulty** |
+| **Immobiliser Faulty** | `0x0083` (131) | `0x01FA` (`PSA_HIWORLD_ALERT_IMMOBILIZER`) | `1` (SERVICE) | **Immobiliser faulty.** |
+| **Parking Assistance Faulty** | `0x0088` (136) | `0x0088` (passthrough) | `1` (SERVICE) | **Parking assistance system faulty.** |
+| **Battery Charge Faulty** | `0x008A` (138) | `0x000D` (`PSA_HIWORLD_ALERT_BATTERY_CHARGE`) | `1` (SERVICE) | **Battery charge faulty.** |
+| **Tyre Pressure Low** | `0x008D` (141) / `0x00E8` (232) | `0x009A`..`0x009D` (`PSA_HIWORLD_ALERT_TPMS_UNDER_*`) | `1` (SERVICE) | **Tyre pressure low.** / **Tyre pressure too low** |
+| **Headlamp / Brake / Reverse / Sidelamp Bulbs** | `0x009A`/`0x009B`/`0x009C`/`0x009F`/`0x00A0` | `0x00E5`/`0x00E7`/`0x00E8`/`0x00E3` (`PSA_HIWORLD_ALERT_BULB_*`) | `1` (SERVICE) | **Dipped / Main / Brake / Reversing / Sidelamp bulb faulty** |
+| **Seatbelt(s) Not Fastened** | `0x00D2` (210) | `0x012F`/`0x0130` (`PSA_HIWORLD_ALERT_SEATBELT_FL/FR`) | `3` (BELT) | **Seat belt(s) not fastened.** (`B3: 0x08=FL, 0x02=FR`) |
+| **Rear Seatbelts Not Fastened** | `0x00D3` / `0x00F7`..`0x00F9` | Passthrough | `3` (BELT) | **None of rear passenger seat belts fastened** / **Rear LH/Center/RH seat belt not fastened** |
+| **Risk of Black Ice** | `0x00D8` (216) | `0x00D8` (passthrough) | `0` (INFO) | **Risk of black ice.** |
+| **Screen Washer Fluid Low** | `0x00DF` (223) | `0x00DF` (passthrough) | `0` (INFO) | **Screen washer fluid level low.** |
+| **Fuel Level Low** | `0x00E0` (224) | `0x0001` (`PSA_HIWORLD_ALERT_LOW_FUEL`) | `0` (INFO) | **Fuel level low.** *(also latches `state->fuel_low_warning`)* |
+| **Remote Key Battery Spent** | `0x00E3` (227) | `0x000A` (`PSA_HIWORLD_ALERT_KEY_BATTERY`) | `0` (INFO) | **Remote control battery spent.** |
+| **Tyre Pressures Not Monitored** | `0x00E5` (229) | `0x009A` (`PSA_HIWORLD_ALERT_TPMS_UNDER_FL`) | `1` (SERVICE) | **Tyre pressure(s) not monitored.** |
+| **Diagnosis In Progress / Completed** | `0x00F0` (240) / `0x00F1` (241) | `0x00F0` / `0x00F1` | `0` (INFO) | **Diagnosis in progress...** / **Diagnosis completed** |
+| **Automatic Wipers On / Off** | `0x012F` (303) / `0x0130` (304) | `0x0083` (`PSA_HIWORLD_ALERT_AUTO_WIPERS`) | `0` (INFO) | **Automatic windscreen wiper activated / deactivated.** |
+| **Automatic Headlamps On / Off** | `0x0131` (305) / `0x0132` (306) | `0x0081` (`PSA_HIWORLD_ALERT_AUTO_LIGHTS`) | `0` (INFO) | **Automatic headlamp lighting activated / deactivated.** |
+| **Child Safety Deactivated** | `0x0138` (312) | `0x0138` (passthrough) | `0` (INFO) | **Child safety deactivated.** |
+| **Stop & Start / Anti-Rollback Faulty** | `0x0198` (408) / `0x0202` (514) | Passthrough | `1` (SERVICE) | **Stop & Start system faulty** / **Anti-rollback system faulty.** |
+
+*(For the complete 208-entry catalog including active flags, journal bit indices, and exact strings, see `doc/RT4_CAN_ALERTS_0x1A1.csv`.)*
 
 ---
 
@@ -271,9 +246,9 @@ The Android Head Unit (`PeugeotDataController.getWarningString`) incorporates a 
 typedef struct {
     uint16_t alert_code;    /* 16-bit Hiworld alert code (mOriginalType) */
     uint16_t can_alarm_id;  /* 15-bit PSA CAN alarm ID */
-    uint8_t  severity;      /* 0=Info, 1=Minor, 2=Service, 3=Stop */
+    uint8_t  severity;      /* RT4 pictogram: 0=Info, 1=Service, 2=Stop, 3=Belt */
     uint8_t  chime_id;      /* Acoustic chime index (0..15) */
-    uint8_t  door_mask;     /* Door bitfield */
+    uint8_t  door_mask;     /* Door / opening bitfield */
     uint8_t  param_detail;  /* Parameter detail (wheel, bulb index) */
     bool     is_active;     /* true if alert currently triggered */
     bool     display_req;   /* true if modal dialog popup requested */
@@ -281,18 +256,16 @@ typedef struct {
 
 typedef struct {
     vehicle_alert_item_t realtime_alert;
-    uint16_t             active_codes[CANBOX_MAX_ACTIVE_ALERTS];
+    vehicle_alert_item_t active_items[CANBOX_MAX_ACTIVE_ALERTS];
     uint8_t              active_count;     /* 0..10 */
-    bool                 realtime_updated; /* Single alert state changed */
-    bool                 journal_updated;  /* Summary list changed */
 } vehicle_alerts_t;
 ```
 
-### 5.2 CAN Profile Decoder (`src/profiles/peugeot_407.c`)
-- Unpacks immediate alert messages from `0x1A1` into `vehicle_alert_item_t`.
+### 5.2 CAN Profile Decoder (`src/profiles/psa_407_alerts.c`)
+- Unpacks immediate alert messages from `0x1A1` into `vehicle_alert_item_t`, enforcing RT4 MDF-only (`B2 & 0x80`) and `Alarm_Index_Active_Tab` gating.
 - Maps native CAN Alarm IDs to canonical Hiworld codes through `psa_can_alarm_id_to_hiworld_code()`.
-- Computes vehicle alert severity levels (STOP=2, SERVICE=1, INFO=0) using `psa_can_alarm_id_get_severity()`.
-- Implements lock-free, zero-heap ISO-TP multi-frame reassembler `psa_process_journal_0x120()` with the 168-bit `Alarm_BitToIndex_Tab` reverse-lookup table.
+- Looks up RT4 pictogram severity levels (`0=INFO`, `1=SERVICE`, `2=STOP`, `3=BELT`) from `Alarm_Index_Pictogram_Tab` via `psa_can_alarm_id_get_severity()`.
+- Implements lock-free, zero-heap block-multiplexed & ISO-TP reassembler `psa_process_journal_0x120()` with RT4 SW 8.31 `Alarm_BitToIndex_Tab`, `Alarm_Index_Active_Tab`, and `Alarm_Index_Pictogram_Tab`.
 - Serializes custom extended frames via `build_hiworld_alert_single()` (10 bytes) and `build_hiworld_alerts_summary()` (Len $4 + 5 \times N$).
 
 ### 5.3 Protocol Driver Interface & Adapter (`src/protocols/proto_hiworld_adapter.c`)
@@ -317,22 +290,22 @@ typedef struct {
 
 # 6. Desktop Test Harness & Verification Vectors
 
-Automated unit tests in `test/test_protocol_parser/test_peugeot_407.c`:
-1. `test_peugeot_407_alert_single_abs`: Verifies CAN `0x1A1` (`0x006C`) -> Hiworld `0x42` (`0x0069`) serialization.
-2. `test_peugeot_407_alert_single_suspension`: Verifies CAN `0x1A1` (`0x009E`) -> Hiworld `0x42` (`0x006B`) serialization.
-3. `test_peugeot_407_alert_single_low_fuel`: Verifies CAN `0x1A1` (`0x000D`) -> Hiworld `0x42` (`0x0001`) serialization and alert clear on `POPUP_ACTIVE == 0`.
-4. `test_peugeot_407_alert_journal_multi`: Verifies 4-frame segmented ISO-TP transfer on `0x120` (Engine Temp, ABS, DPF) -> 24-byte Hiworld frame with `mNumber = 3`.
+Automated unit tests in `test/test_protocol_parser/test_407_alerts.c`:
+1. `test_peugeot_407_alert_single_abs`: Verifies CAN `0x1A1` (`0x006A`) -> Hiworld `0x42` (`0x0069`) and RT4 `SERVICE (1)` severity.
+2. `test_peugeot_407_alert_single_suspension`: Verifies CAN `0x1A1` (`0x0011`) -> Hiworld `0x42` (`0x006B`) serialization.
+3. `test_peugeot_407_alert_single_low_fuel`: Verifies CAN `0x1A1` (`0x00E0`) -> Hiworld `0x42` (`0x0001`) serialization and alert clear on `display_req == 0`.
+4. `test_peugeot_407_alert_journal_multi`: Verifies 4-frame segmented ISO-TP transfer on `0x120` (Engine Temp `0x0001`, ABS `0x006A`, DPF `0x000F`) -> summary frame with `mNumber = 3`.
 5. `test_peugeot_407_alert_journal_clear`: Verifies clear frame with `mNumber = 0`.
 6. `test_peugeot_407_alert_router_pipeline_and_query`: Verifies end-to-end CAN router pipeline:
-   - Initial scan 24-byte table transmission without unsolicited single alert popups.
+   - Initial scan summary transmission without unsolicited single alert popups.
    - Suppression of duplicate/unchanged journal transmissions (zero spam).
    - Receipt of UART query `0x2F` (`5A A5 01 2F 01 D4` and `0x30` variant) triggering CAN diagnostic query frame `0x39B` (DLC 8).
    - 500ms timeout expiration and state synchronization.
    - Freedom from periodic spam across 600 periodic ticks.
 7. `test_peugeot_407_alert_boundary_and_malformed`: Verifies NULL safety, truncated DLC, and corrupted ISO-TP sequence handling.
-8. `test_peugeot_407_alert_journal_block_multiplexed_real_log`: Verifies block-multiplexed transport on `0x120` parsed from real vehicle log.
-9. `test_peugeot_407_custom_alert_severities_lookup`: Verifies severity lookup table (`psa_can_alarm_id_get_severity`) across STOP (2), SERVICE (1), and INFO (0) classifications.
-10. `test_peugeot_407_custom_cockpit_check_sequence`: Verifies exact byte-for-byte serialization of Step 1 (`0x00F0`), Step 2 (`0x0008`), Step 3 (`0x0000` blanking), and Step 4 (`0x00F1`) frames.
+8. `test_peugeot_407_alert_journal_block_multiplexed_real_log`: Verifies block-multiplexed transport on `0x120` parsed from real vehicle log, including RT4 `Alarm_BitToIndex_Tab` mappings.
+9. `test_peugeot_407_custom_alert_severities_lookup`: Verifies RT4 `Alarm_Index_Pictogram_Tab` severity lookup (`psa_can_alarm_id_get_severity`) across STOP (`2`), BELT (`3`), SERVICE (`1`), and INFO (`0`) classifications.
+10. `test_peugeot_407_custom_cockpit_check_sequence`: Verifies exact byte-for-byte serialization of Step 1 (`0x00F0`), Step 2 (`0x0008` with STOP severity `0xE0`), Step 3 (`0x0000` blanking), and Step 4 (`0x00F1`) frames.
 11. `test_peugeot_407_custom_summary_table_and_empty_clearance`: Verifies empty clearance frame (`5A A5 04 EA 00 00 00 00 ED`) and 5-fault summary table.
 12. `test_peugeot_407_custom_downlink_0x2f_response`: Verifies immediate summary response to standard downlink `Cmd 0x2F` query (`5A A5 01 2F 00 2F`).
-13. `test_peugeot_407_csv_alerts_iteration`: Iterates through all 208 alert entries from ground-truth CSV table verifying decoding and dismissal.
+13. `test_peugeot_407_csv_alerts_iteration`: Iterates through all 208 alert entries from `doc/RT4_CAN_ALERTS_0x1A1.csv` verifying active gating, decoding, serialization, and dismissal.

@@ -82,148 +82,142 @@ static const uint16_t Alarm_IndexToPointer_Tab[TOTAL_ALARM_ENTRIES] = {
     [0xCC] = 0x0062, [0xCD] = 0x007B, [0xCE] = 0xFFFF, [0xCF] = 0xFFFF
 };
 
-static const uint16_t Alarm_BitToIndex_Tab[PSA_JOURNAL_TOTAL_BITS] = {
-    0x0E, 0x07, 0xFFFF, 0x03, 0xFFFF, 0x7B, 0x0D, 0xFFFF, 0x0F, 0x28, 0x01, 0x01,
-    0x01, 0x01, 0x01, 0x01, 0x01, 0x14, 0x80, 0xFFFF, 0x1F, 0x11, 0x37, 0x7D,
-    0x27, 0x10, 0x15, 0x08, 0xFFFF, 0x29, 0x26, 0x13, 0x16, 0x1A, 0x81, 0x1B,
-    0x1D, 0x46, 0x2C, 0x20, 0x21, 0x22, 0x8C, 0x8C, 0x8C, 0x82, 0x8C, 0x8C,
-    0x8C, 0x8C, 0x8C, 0x84, 0x10, 0x8C, 0x8C, 0x2D, 0x2E, 0x2E, 0x2E, 0x2E,
-    0x32, 0x33, 0x35, 0xB2, 0xB2, 0xB2, 0xB2, 0xAC, 0xAC, 0xAD, 0xAD, 0xAE,
-    0xAE, 0xAF, 0xAF, 0xAF, 0xAF, 0xB0, 0xB0, 0xB0, 0xB0, 0xB1, 0xB1, 0x47,
-    0x4C, 0x4D, 0x50, 0x46, 0x51, 0x52, 0x9C, 0x7E, 0x7F, 0x55, 0x83, 0x83,
-    0x83, 0x83, 0x56, 0x57, 0x89, 0x5C, 0x5D, 0xA1, 0xA1, 0xA1, 0x5E, 0x8B,
-    0x8C, 0x8C, 0x8C, 0x8C, 0x8C, 0x8C, 0x8C, 0x8C, 0x60, 0x8E, 0x9D, 0x91,
-    0x99, 0x9A, 0x61, 0x79, 0x7A, 0x62, 0x63, 0x9E, 0x9F, 0xA0, 0x8F, 0x92,
-    0x64, 0xA7, 0xA8, 0xA9, 0xAA, 0xAB, 0x6B, 0xB5, 0xA6, 0x68, 0xBB, 0x69,
-    0x6A, 0xC5, 0xC6, 0xC7, 0x94, 0x44, 0x3D, 0x97, 0x78, 0x7C, 0x74, 0x75,
-    0x77, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF
+static const uint8_t Alarm_Index_Active_Tab[TOTAL_ALARM_ENTRIES] = {
+    /* 0x00..0x0F */ 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 1, 1, 1, 1,
+    /* 0x10..0x1F */ 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 1, 0, 1, 0, 1,
+    /* 0x20..0x2F */ 1, 1, 1, 1, 0, 0, 1, 0, 1, 1, 0, 1, 0, 0, 0, 0,
+    /* 0x30..0x3F */ 0, 0, 1, 1, 0, 1, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0,
+    /* 0x40..0x4F */ 0, 0, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    /* 0x50..0x5F */ 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0,
+    /* 0x60..0x6F */ 1, 1, 1, 1, 1, 0, 0, 0, 1, 1, 0, 1, 1, 1, 1, 0,
+    /* 0x70..0x7F */ 0, 0, 0, 0, 0, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    /* 0x80..0x8F */ 1, 1, 0, 1, 1, 1, 1, 0, 1, 1, 0, 1, 1, 1, 0, 1,
+    /* 0x90..0x9F */ 1, 0, 1, 0, 1, 1, 0, 1, 0, 0, 0, 0, 1, 1, 0, 1,
+    /* 0xA0..0xAF */ 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1,
+    /* 0xB0..0xBF */ 1, 1, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1,
+    /* 0xC0..0xCF */ 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0
 };
 
+/* RT4 SW 8.31 mmi_alerts.out ms_uchPictogramLookupTable (.rodata+0x10c):
+ * 0 = INFO, 1 = SERVICE, 2 = STOP, 3 = BELT */
+static const uint8_t Alarm_Index_Pictogram_Tab[TOTAL_ALARM_ENTRIES] = {
+    /* 0x00..0x0F */ 0, 1, 0, 2, 0, 0, 1, 2, 1, 1, 1, 0, 2, 1, 2, 1,
+    /* 0x10..0x1F */ 1, 1, 0, 1, 1, 1, 1, 2, 1, 1, 1, 1, 0, 1, 1, 1,
+    /* 0x20..0x2F */ 1, 1, 1, 1, 1, 1, 1, 1, 0, 3, 0, 0, 0, 1, 0, 3,
+    /* 0x30..0x3F */ 0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 3, 3, 0, 1, 0, 0,
+    /* 0x40..0x4F */ 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 1, 0, 1,
+    /* 0x50..0x5F */ 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0,
+    /* 0x60..0x6F */ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 1,
+    /* 0x70..0x7F */ 0, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 2, 1, 1, 1, 1,
+    /* 0x80..0x8F */ 1, 1, 0, 1, 0, 0, 0, 0, 0, 0, 3, 0, 1, 0, 0, 0,
+    /* 0x90..0x9F */ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 1,
+    /* 0xA0..0xAF */ 1, 3, 0, 0, 0, 0, 1, 1, 1, 0, 0, 1, 1, 1, 1, 1,
+    /* 0xB0..0xBF */ 1, 1, 1, 3, 3, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0,
+    /* 0xC0..0xCF */ 0, 0, 0, 0, 0, 3, 3, 3, 1, 1, 0, 0, 0, 0, 0, 0
+};
+
+/* RT4 SW 8.31 Fp_Network_CAN.out Alarm_BitToIndex_Tab (.rodata+0x4958) */
+static const uint16_t Alarm_BitToIndex_Tab[PSA_JOURNAL_TOTAL_BITS] = {
+    /*   0.. 11 */ 0x0E, 0x07, 0xFFFF, 0x03, 0xFFFF, 0x7B, 0x0D, 0xFFFF, 0x0F, 0x28, 0x01, 0x01,
+    /*  12.. 23 */ 0x01, 0x01, 0x01, 0x01, 0x01, 0x14, 0x80, 0xFFFF, 0x1F, 0x11, 0x37, 0x7D,
+    /*  24.. 35 */ 0x27, 0x10, 0x15, 0x08, 0xFFFF, 0x26, 0x13, 0x16, 0xFFFF, 0x1A, 0x81, 0xFFFF,
+    /*  36.. 47 */ 0xFFFF, 0x46, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0x21, 0xFFFF, 0x82, 0x2B, 0x33,
+    /*  48.. 59 */ 0xFFFF, 0xFFFF, 0x1D, 0x84, 0x3D, 0xFFFF, 0x00, 0x00, 0x00, 0x00, 0xFFFF, 0x0C,
+    /*  60.. 71 */ 0x0C, 0x0C, 0x0C, 0xB2, 0xB2, 0xB2, 0xB2, 0xAC, 0xAC, 0xAD, 0xAD, 0xAE,
+    /*  72.. 83 */ 0xAE, 0xAF, 0xAF, 0xAF, 0xAF, 0xB0, 0xB0, 0xB0, 0xB0, 0xB1, 0xB1, 0xFFFF,
+    /*  84.. 95 */ 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0x9C, 0x7E, 0x7F, 0xFFFF, 0x83, 0x83,
+    /*  96..107 */ 0x83, 0x83, 0xFFFF, 0xFFFF, 0x89, 0x29, 0x29, 0xA1, 0xA1, 0xA1, 0x35, 0x8B,
+    /* 108..119 */ 0x8C, 0x8C, 0x8C, 0x8C, 0x8C, 0x8C, 0x8C, 0x8C, 0xFFFF, 0x8E, 0x9D, 0x91,
+    /* 120..131 */ 0x99, 0x9A, 0xFFFF, 0x79, 0x7A, 0x01, 0x39, 0x9E, 0x9F, 0xA0, 0x8F, 0x92,
+    /* 132..143 */ 0xFFFF, 0xA7, 0xA8, 0xFFFF, 0xAA, 0xAB, 0x32, 0xB5, 0xA6, 0x1B, 0xBB, 0x22,
+    /* 144..155 */ 0x20, 0xC5, 0xC6, 0xC7, 0x3D, 0x3D, 0x3D, 0x3D, 0x78, 0x7C, 0x5C, 0xFFFF,
+    /* 156..167 */ 0x5D, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF
+};
+
+static int16_t psa_find_alarm_index(uint16_t can_alarm_id) {
+    if (can_alarm_id == 0xFFFF) return -1;
+    for (uint16_t i = 0; i < TOTAL_ALARM_ENTRIES; i++) {
+        if (Alarm_IndexToPointer_Tab[i] == can_alarm_id) {
+            return (int16_t)i;
+        }
+    }
+    return -1;
+}
+
 uint16_t psa_can_alarm_id_to_hiworld_code(uint16_t can_alarm_id, uint8_t door_mask, uint8_t param) {
-    (void)door_mask;
+    (void)param;
     switch (can_alarm_id) {
-        case 0x000D: return PSA_HIWORLD_ALERT_LOW_FUEL;           /* Low fuel */
-        case 0x0001: return PSA_HIWORLD_ALERT_ENGINE_TEMP;        /* Engine temp too high */
-        case 0x0002: return PSA_HIWORLD_ALERT_OIL_PRESSURE;       /* Oil pressure low */
-        case 0x0003: return PSA_HIWORLD_ALERT_OIL_PRESSURE;       /* Check engine oil level */
-        case 0x000F: return PSA_HIWORLD_ALERT_BRAKE_FLUID;        /* Brake system faulty */
-        case 0x000C: return PSA_HIWORLD_ALERT_HANDBRAKE;          /* Handbrake on */
-        case 0x00DF: return PSA_HIWORLD_ALERT_KEY_BATTERY;        /* Remote key battery flat */
-        case 0x0195: return PSA_HIWORLD_ALERT_DIRECTIONAL_LIGHTS; /* Directional headlamps faulty */
-        case 0x006B: return PSA_HIWORLD_ALERT_BATTERY_CHARGE;     /* Battery charge fault */
-        case 0x006A: return PSA_HIWORLD_ALERT_ESP;                /* ESP / ASR faulty */
-        case 0x0069: return PSA_HIWORLD_ALERT_ABS;                /* ABS direct code */
-        case 0x006C: return PSA_HIWORLD_ALERT_ABS;                /* ABS braking system faulty */
-        case 0x006F: return PSA_HIWORLD_ALERT_DPF;                /* DPF risk of clogging */
-        case 0x0064: return PSA_HIWORLD_ALERT_DPF;                /* DPF direct code */
-        case 0x006E: return PSA_HIWORLD_ALERT_ANTIPOLLUTION;      /* Depollution system faulty */
-        case 0x0068: return PSA_HIWORLD_ALERT_ANTIPOLLUTION;      /* Depollution direct code */
-        case 0x007E: return PSA_HIWORLD_ALERT_ANTIPOLLUTION;      /* Depollution system error */
-        case 0x0073:
-        case 0x0202: return PSA_HIWORLD_ALERT_GEARBOX;            /* Gearbox faulty */
-        case 0x0067: return PSA_HIWORLD_ALERT_GEARBOX;            /* Gearbox direct code */
-        case 0x0061: return PSA_HIWORLD_ALERT_SERVICE_DUE;        /* Service due */
-        case 0x009E: return PSA_HIWORLD_ALERT_SUSPENSION_90KMH;   /* Suspension max 90 km/h */
-        case 0x0072:
-        case 0x00D8:
-        case 0x00E2: return PSA_HIWORLD_ALERT_SUSPENSION_SYSTEM;  /* Suspension system error */
-        case 0x007F: return PSA_HIWORLD_ALERT_ANTIPOLLUTION;      /* Depollution system faulty */
-        case 0x0081: return PSA_HIWORLD_ALERT_AUTO_LIGHTS;        /* Auto lights code */
-        case 0x00CB: return PSA_HIWORLD_ALERT_AUTO_WIPERS;        /* Automatic wipers */
-        case 0x0083: return PSA_HIWORLD_ALERT_IMMOBILIZER;        /* Electronic anti-theft faulty */
-        case 0x0139: return PSA_HIWORLD_ALERT_AUTO_WIPERS;        /* Auto wipers deactivated */
-        case 0x0138: return PSA_HIWORLD_ALERT_LOW_FUEL;          /* Fuel level too low */
-        case 0x0074: return 0;                                    /* FL door open - suppressed */
-        case 0x0085: return 0;                                    /* FR door open - suppressed */
-        case 0x0084: return 0;                                    /* Rear door open - suppressed */
-        case 0x0080: return 0;                                    /* Boot open - suppressed */
-        case 0x00D9: return 0;                                    /* Rear screen open - suppressed */
-        case 0x0008:                                              /* Door open / Braking system faulty */
-            return PSA_HIWORLD_ALERT_HANDBRAKE;                   /* 0x0008: Braking system faulty in Hiworld HU */
-        case 0x000B:                                              /* Door open general */
-            return 0x000B;
-        case 0x0004:                                              /* Tyre pressure low */
-            if (param == 1) return PSA_HIWORLD_ALERT_TPMS_UNDER_FR;
-            if (param == 2) return PSA_HIWORLD_ALERT_TPMS_UNDER_RR;
-            if (param == 3) return PSA_HIWORLD_ALERT_TPMS_UNDER_RL;
+        case 0x0001: return PSA_HIWORLD_ALERT_ENGINE_TEMP;        /* Engine temperature fault: Stop the vehicle. */
+        case 0x0002: return PSA_HIWORLD_ALERT_OIL_PRESSURE;       /* Engine oil temperature too high. */
+        case 0x0003: return PSA_HIWORLD_ALERT_ENGINE_TEMP;        /* Top up coolant level. */
+        case 0x0004: return PSA_HIWORLD_ALERT_OIL_PRESSURE;       /* Top up engine oil level. */
+        case 0x0005: return PSA_HIWORLD_ALERT_OIL_PRESSURE;       /* Engine oil pressure fault: Stop the vehicle. */
+        case 0x0008: return PSA_HIWORLD_ALERT_HANDBRAKE;          /* Braking system faulty. (Hiworld 0x0008) */
+        case 0x000B: return 0x000B;                               /* Door(s) open. */
+        case 0x000C:                                              /* Tyre pressure low. (legacy) */
+        case 0x008D:                                              /* Tyre pressure low. */
+        case 0x00E8:                                              /* Tyre pressure too low */
+            if (door_mask & 0x08) return PSA_HIWORLD_ALERT_TPMS_UNDER_FR;
+            if (door_mask & 0x04) return PSA_HIWORLD_ALERT_TPMS_UNDER_RR;
+            if (door_mask & 0x02) return PSA_HIWORLD_ALERT_TPMS_UNDER_RL;
             return PSA_HIWORLD_ALERT_TPMS_UNDER_FL;
-        case 0x0005:                                              /* Tyre puncture */
-            if (param == 1) return PSA_HIWORLD_ALERT_TPMS_PUNCTURE_FR;
-            if (param == 2 || param == 3) return PSA_HIWORLD_ALERT_TPMS_PUNCTURE_REAR;
+        case 0x000D:                                              /* Puncture(s) in tyres detected. */
+            if (door_mask & 0x08) return PSA_HIWORLD_ALERT_TPMS_PUNCTURE_FR;
+            if (door_mask & 0x06) return PSA_HIWORLD_ALERT_TPMS_PUNCTURE_REAR;
             return PSA_HIWORLD_ALERT_TPMS_PUNCTURE_FL;
-        case 0x00C9: return PSA_HIWORLD_ALERT_TPMS_UNDER_FL;      /* Tyre pressure(s) not monitored */
-        case 0x00E5: return PSA_HIWORLD_ALERT_TPMS_UNDER_FL;      /* Tyre pressure(s) not monitored */
-        case 0x00E3: return PSA_HIWORLD_ALERT_BULB_SIDELIGHT;     /* Sidelight bulb */
-        case 0x00E7: return PSA_HIWORLD_ALERT_BULB_BRAKE;         /* Brake light bulb */
-        case 0x0078: return PSA_HIWORLD_ALERT_AIRBAG;             /* Airbag / pretensioner */
+        case 0x000E:                                              /* FAP additive level low. */
+        case 0x000F:                                              /* Risk of particle filter clogging: See handbook. */
+        case 0x0081: return PSA_HIWORLD_ALERT_DPF;                /* Particle filter additive level too low */
+        case 0x0011: return PSA_HIWORLD_ALERT_SUSPENSION_90KMH;   /* Suspension faulty: Max speed 90 km/h */
+        case 0x0012:                                              /* Suspension faulty. */
+        case 0x006C: return PSA_HIWORLD_ALERT_SUSPENSION_SYSTEM;  /* Suspension faulty. */
+        case 0x0061:                                              /* Handbrake on. */
+        case 0x0064:                                              /* Handbrake cable fault auto handbrake activated. */
+        case 0x0068:                                              /* Handbrake faulty. */
+        case 0x00D9: return PSA_HIWORLD_ALERT_HANDBRAKE;          /* Handbrake on ! */
+        case 0x0066:                                              /* Braking system faulty. */
+        case 0x0067: return PSA_HIWORLD_ALERT_BRAKE_FLUID;        /* Brake pads worn. */
+        case 0x006A: return PSA_HIWORLD_ALERT_ABS;                /* ABS system faulty. */
+        case 0x006B: return PSA_HIWORLD_ALERT_ESP;                /* ESP/ASR system faulty. */
+        case 0x006E:                                              /* Gearbox fault: Repair needed. */
+        case 0x007A: return PSA_HIWORLD_ALERT_GEARBOX;            /* Automatic gearbox faulty */
+        case 0x0076: return PSA_HIWORLD_ALERT_DIRECTIONAL_LIGHTS; /* Directional headlamps faulty */
+        case 0x0078: return PSA_HIWORLD_ALERT_AIRBAG;             /* Airbag(s) or pretensioner seat belt(s) faulty. */
+        case 0x007E:                                              /* Engine management system faulty */
+        case 0x007F:                                              /* Depollution system faulty */
+        case 0x0080: return PSA_HIWORLD_ALERT_ANTIPOLLUTION;      /* Depollution system faulty. */
+        case 0x0083: return PSA_HIWORLD_ALERT_IMMOBILIZER;        /* Immobiliser faulty. */
+        case 0x0084:                                              /* Battery charge faulty. */
+        case 0x0085:                                              /* Battery low. */
+        case 0x008A: return PSA_HIWORLD_ALERT_BATTERY_CHARGE;     /* Battery charge faulty. */
+        case 0x009A:                                              /* Dipped headlamp bulb faulty */
+        case 0x009B: return PSA_HIWORLD_ALERT_BULB_DIPPED;        /* Main beam headlamp bulb faulty */
+        case 0x009C: return PSA_HIWORLD_ALERT_BULB_BRAKE;         /* Left hand brake light bulb faulty */
+        case 0x009F: return PSA_HIWORLD_ALERT_BULB_REVERSE;       /* Left hand reversing light bulb faulty */
+        case 0x00A0: return PSA_HIWORLD_ALERT_BULB_SIDELIGHT;     /* Sidelamp bulb faulty */
+        case 0x00D2:                                              /* Seat belt(s) not fastened. (B3: 0x08=FL, 0x02=FR) */
+            if ((door_mask & 0x02) && !(door_mask & 0x08)) return PSA_HIWORLD_ALERT_SEATBELT_FR;
+            return PSA_HIWORLD_ALERT_SEATBELT_FL;
+        case 0x00E0: return PSA_HIWORLD_ALERT_LOW_FUEL;           /* Fuel level low. */
+        case 0x00E3: return PSA_HIWORLD_ALERT_KEY_BATTERY;        /* Remote control battery spent. */
+        case 0x00E5: return PSA_HIWORLD_ALERT_TPMS_UNDER_FL;      /* Tyre pressure(s) not monitored. */
         case 0x00F0: return 0x00F0;                               /* Diagnosis in progress... */
-        case 0x00F1: return 0x00F1;                               /* Diagnosis complete */
-        case 0x012F: return PSA_HIWORLD_ALERT_SEATBELT_FL;        /* Driver seatbelt */
-        case 0x013A: return PSA_HIWORLD_ALERT_SEATBELT_FR;        /* Front passenger seatbelt */
-        case 0x0130: return PSA_HIWORLD_ALERT_AUTO_LIGHTS;        /* Automatic headlamp lighting activated */
-        case 0x01FA: return PSA_HIWORLD_ALERT_IMMOBILIZER;        /* Electronic immobilizer */
+        case 0x00F1: return 0x00F1;                               /* Diagnosis completed */
+        case 0x012F:                                              /* Automatic windscreen wiper activated. */
+        case 0x0130: return PSA_HIWORLD_ALERT_AUTO_WIPERS;        /* Automatic windscreen wiper deactivated. */
+        case 0x0131:                                              /* Automatic headlamp lighting activated */
+        case 0x0132: return PSA_HIWORLD_ALERT_AUTO_LIGHTS;        /* Automatic headlights deactivated. */
         default:
             return can_alarm_id;
     }
 }
 
 uint8_t psa_can_alarm_id_get_severity(uint16_t can_alarm_id) {
-    switch (can_alarm_id) {
-        /* STOP (2) - Critical alerts requiring immediate stop */
-        case 0x0001: /* Engine temperature fault: Stop vehicle */
-        case 0x0002: /* Warning, engine oil pressure */
-        case 0x0005: /* Tyre puncture(s) detected */
-        case 0x0008: /* Braking system faulty */
-        case 0x000D: /* Puncture(s) in tyres detected */
-        case 0x000F: /* Brake system faulty: Stop vehicle */
-        case 0x0066: /* Braking system faulty */
-            return 2;
-
-        /* SERVICE (1) - Minor/major vehicle faults requiring service */
-        case 0x0003: /* Top up engine oil level */
-        case 0x0004: /* Tyre pressure(s) low */
-        case 0x000E: /* Power steering faulty */
-        case 0x0011: /* Suspension faulty: Max speed 90 km/h */
-        case 0x0064: /* Particle filter clogging risk */
-        case 0x0067: /* Brake pads worn / Gearbox */
-        case 0x0068: /* Depollution system faulty */
-        case 0x006A: /* ABS system faulty */
-        case 0x006B: /* Battery charge faulty */
-        case 0x006C: /* Suspension faulty */
-        case 0x006E: /* Gearbox fault: Repair needed */
-        case 0x006F: /* Risk of particle filter clogging */
-        case 0x0072: /* Suspension faulty: Max speed 90 km/h */
-        case 0x0073: /* Automatic gearbox faulty */
-        case 0x0076: /* Directional headlamps faulty */
-        case 0x0078: /* Airbag(s) or pretensioner faulty */
-        case 0x0079: /* Active bonnet faulty */
-        case 0x007A: /* Automatic gearbox faulty */
-        case 0x007E: /* ABS / ESP system faulty */
-        case 0x007F: /* Depollution system faulty */
-        case 0x0083: /* Electronic anti-theft faulty */
-        case 0x0086: /* Right-hand sliding side door faulty */
-        case 0x0087: /* Left-hand sliding side door faulty */
-        case 0x0088: /* Parking assistance system faulty */
-        case 0x0097: /* Anti-wander lane-crossing warning device faulty */
-        case 0x009A: /* Dipped headlamp bulb faulty */
-        case 0x009B: /* Main beam headlamp bulb faulty */
-        case 0x009C: /* Left hand brake light bulb faulty */
-        case 0x009D: /* Foglamp bulb faulty */
-        case 0x009E: /* Direction indicators faulty */
-        case 0x009F: /* Left hand reversing light bulb faulty */
-        case 0x00A0: /* Sidelamp bulb faulty */
-        case 0x00E0: /* Fuel level low / TPMS */
-        case 0x00E5: /* Tyre pressure(s) not monitored */
-        case 0x00E8: /* Tyre pressure too low */
-        case 0x0195: /* Directional headlamps faulty */
-        case 0x0198: /* Stop & Start system faulty */
-        case 0x0202: /* Automatic gearbox faulty */
-            return 1;
-
-        /* INFO (0) - Confirmations, reminders, statuses, all other codes */
-        default:
-            return 0;
+    int16_t idx = psa_find_alarm_index(can_alarm_id);
+    if (idx < 0) {
+        return 0;
     }
+    return Alarm_Index_Pictogram_Tab[idx];
 }
 
 void psa_decode_alert_message_0x1a1(const uint8_t *data, uint8_t dlc, vehicle_alert_item_t *alert) {
@@ -233,18 +227,28 @@ void psa_decode_alert_message_0x1a1(const uint8_t *data, uint8_t dlc, vehicle_al
     bool toggle_bit = (data[0] & 0x80) != 0;
     (void)toggle_bit; /* Sequence toggle bit (1, 0, 1, 0...); not dismissal flag */
     uint16_t can_alarm_id = ((uint16_t)(data[0] & 0x7F) << 8) | (uint16_t)data[1];
+    /* RT4 MDF-only filter (Fp_Network_CAN.out get_alarm_index 0x00e38c: B2 & 0x80).
+     * Bit 6 (0x40) targets the Instrument Cluster matrix, not the RT4 MDF. */
     bool display_req = (data[2] & 0x80) != 0;
-    uint8_t priority = (data[2] >> 4) & 0x07;
     uint8_t sound_id = data[2] & 0x0F;
     uint8_t door_mask = data[3];
     uint8_t param = (dlc >= 5) ? data[4] : 0;
 
     if (display_req && can_alarm_id != 0) {
+        int16_t alarm_idx = psa_find_alarm_index(can_alarm_id);
+        if (alarm_idx < 0 || Alarm_Index_Active_Tab[alarm_idx] == 0) {
+            /* Match RT4 get_alarm_index(): ignore unmapped/inactive IDs (e.g. cluster-only 0x0065) */
+            alert->is_active = false;
+            alert->display_req = false;
+            alert->can_alarm_id = 0;
+            alert->alert_code = 0;
+            return;
+        }
         alert->is_active = true;
         alert->can_alarm_id = can_alarm_id;
         alert->display_req = true;
         bool is_diag_sys = (can_alarm_id == 0x00F0 || can_alarm_id == 0x00F1);
-        alert->severity = is_diag_sys ? 0 : priority;
+        alert->severity = is_diag_sys ? 0 : Alarm_Index_Pictogram_Tab[alarm_idx];
         alert->chime_id = is_diag_sys ? 0 : sound_id;
         alert->door_mask = is_diag_sys ? 0 : door_mask;
         alert->param_detail = is_diag_sys ? 0 : param;
@@ -259,7 +263,7 @@ void psa_decode_alert_message_0x1a1(const uint8_t *data, uint8_t dlc, vehicle_al
         alert->door_mask = 0;
         alert->param_detail = 0;
         alert->alert_code = 0;
-    } else if (!display_req || can_alarm_id == 0) {
+    } else {
         alert->is_active = false;
         alert->display_req = false;
         alert->can_alarm_id = 0;
@@ -279,7 +283,9 @@ static uint8_t psa_journal_extract_codes(const uint8_t *buffer, vehicle_alert_it
         uint8_t mask = (uint8_t)(1 << (7 - (bit & 7)));
         if (buffer[b_idx] & mask) {
             uint16_t a_idx = Alarm_BitToIndex_Tab[bit];
-            if (a_idx < TOTAL_ALARM_ENTRIES && Alarm_IndexToPointer_Tab[a_idx] != 0xFFFF) {
+            if (a_idx < TOTAL_ALARM_ENTRIES &&
+                Alarm_Index_Active_Tab[a_idx] == 1 &&
+                Alarm_IndexToPointer_Tab[a_idx] != 0xFFFF) {
                 uint16_t can_id = Alarm_IndexToPointer_Tab[a_idx];
                 uint16_t hw_code = psa_can_alarm_id_to_hiworld_code(can_id, 0, 0);
 
@@ -296,7 +302,7 @@ static uint8_t psa_journal_extract_codes(const uint8_t *buffer, vehicle_alert_it
                     out_items[count].alert_code = hw_code;
                     out_items[count].is_active = true;
                     out_items[count].display_req = true;
-                    out_items[count].severity = psa_can_alarm_id_get_severity(can_id);
+                    out_items[count].severity = Alarm_Index_Pictogram_Tab[a_idx];
                     count++;
                 }
             }
