@@ -27,6 +27,7 @@ extern "C" {
 #define PSA_CAN_ID_EMF_FC_11F       0x11F  /* MDF ISO-TP Flow Control for Station List 0x125 */
 #define PSA_CAN_ID_ALERT_QUERY      0x39B
 #define PSA_CAN_ID_BSI_GAUGES       0x161
+#define PSA_CAN_ID_MAINTENANCE_3A7  0x3A7
 #define PSA_CAN_ID_FUEL_RANGE_TEMP  0x165
 #define PSA_CAN_ID_ETAT_AUTORADIO   0x165
 #define PSA_CAN_ID_CONSOLE_3E5      0x3E5
@@ -244,6 +245,7 @@ void psa_engine_process_can_0x0b6(vehicle_state_t *state, const uint8_t *data, u
 void psa_engine_decode_frame(const can_frame_t *frame, vehicle_state_t *state);
 void psa_bsi_process_can_0x0f6(vehicle_state_t *state, const uint8_t *data, uint8_t dlc);
 void psa_bsi_process_can_0x161(vehicle_state_t *state, const uint8_t *data, uint8_t dlc);
+void psa_maint_process_can_0x3a7(vehicle_state_t *state, const uint8_t *data, uint8_t dlc);
 
 void psa_stalk_process_tip_0x221(vehicle_wheel_t *wheel, const uint8_t *data, uint8_t dlc);
 

@@ -97,13 +97,13 @@ size_t build_hiworld_telemetry_1a(const vehicle_state_t *state, uint8_t *out, si
 }
 
 size_t build_hiworld_telemetry_eb(const vehicle_state_t *state, uint8_t *out, size_t max_len) {
-    if (!state || !out || max_len < 17) {
+    if (!state || !out || max_len < 21) {
         return 0;
     }
 
     out[0] = HIWORLD_SYNC_1;
     out[1] = HIWORLD_SYNC_2;
-    out[2] = 0x0C;                       /* Length: 12 payload bytes */
+    out[2] = 0x10;                       /* Length: 16 payload bytes */
     out[3] = HIWORLD_CMD_EXTENDED_TELEMETRY; /* Opcode: 0xEB */
 
     /* Byte 0: Status Flags */
@@ -146,14 +146,25 @@ size_t build_hiworld_telemetry_eb(const vehicle_state_t *state, uint8_t *out, si
     out[14] = (uint8_t)(instant_fuel >> 8);
     out[15] = (uint8_t)(instant_fuel & 0xFF);
 
+    /* Byte 12: Engine oil level RAW (0x161 B6, scale unverified, 0xFF = invalid) */
+    out[16] = state->oil_level_raw;
+
+    /* Byte 13..14: Distance to service in km, big-endian (0xFFFF = invalid) */
+    out[17] = (uint8_t)(state->service_km >> 8);
+    out[18] = (uint8_t)(state->service_km & 0xFF);
+
+    /* Byte 15: bit0 oil_level_valid, bit1 service_valid, bits7..2 reserved */
+    out[19] = (uint8_t)((state->oil_level_raw != 0xFF ? 0x01 : 0x00) |
+                        (state->service_valid ? 0x02 : 0x00));
+
     /* Checksum: (Length + Opcode + sum(payload) - 1) & 0xFF */
     uint8_t sum = 0;
-    for (size_t i = 2; i <= 15; i++) {
+    for (size_t i = 2; i <= 19; i++) {
         sum = (uint8_t)(sum + out[i]);
     }
-    out[16] = (uint8_t)((sum - 1) & 0xFF);
+    out[20] = (uint8_t)((sum - 1) & 0xFF);
 
-    return 17;
+    return 21;
 }
 
 size_t build_hiworld_trip_instant(const vehicle_trip_t *trip, uint8_t *out, size_t max_len) {

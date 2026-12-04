@@ -175,9 +175,9 @@ void test_scenario_handbrake_0x128_authority(void) {
     TEST_ASSERT_TRUE_MESSAGE(state->handbrake, "0x036 B1=0x00 must not overwrite 0x128 handbrake");
 
     /* Verify Cmd 0xEB Byte 0 Bit 3 (0x08) and Cmd 0x1A Byte 1 Bit 3 (0x08) reflect handbrake=true */
-    uint8_t out_buf[20];
+    uint8_t out_buf[24];
     size_t len = build_hiworld_telemetry_eb(state, out_buf, sizeof(out_buf));
-    TEST_ASSERT_EQUAL_UINT32(17, len);
+    TEST_ASSERT_EQUAL_UINT32(21, len);
     TEST_ASSERT_TRUE((out_buf[4] & 0x08U) != 0U);
 
     len = build_hiworld_telemetry_1a(state, out_buf, sizeof(out_buf));
@@ -190,6 +190,6 @@ void test_scenario_handbrake_0x128_authority(void) {
     TEST_ASSERT_FALSE_MESSAGE(state->handbrake, "0x128 B0=0x00 must clear handbrake");
 
     len = build_hiworld_telemetry_eb(state, out_buf, sizeof(out_buf));
-    TEST_ASSERT_EQUAL_UINT32(17, len);
+    TEST_ASSERT_EQUAL_UINT32(21, len);
     TEST_ASSERT_TRUE((out_buf[4] & 0x08U) == 0U);
 }

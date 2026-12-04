@@ -159,6 +159,23 @@ void psa_bsi_process_can_0x161(vehicle_state_t *state, const uint8_t *data, uint
         state->fuel_percentage = data[3];
         state->fuel_liters = (uint8_t)(((uint16_t)data[3] * 66 + 50) / 100);
     }
+    if (dlc >= 7) {
+        state->oil_level_raw = data[6]; /* raw, scale unverified */
+    }
+    state->dirty.telemetry = true;
+}
+
+void psa_maint_process_can_0x3a7(vehicle_state_t *state, const uint8_t *data, uint8_t dlc) {
+    if (!state || !data || dlc < 5) return;
+    uint16_t raw = (uint16_t)(((uint16_t)data[3] << 8) | data[4]);
+    if (raw == 0xFFFF) {
+        state->service_km = 0xFFFF;
+        state->service_valid = false;
+    } else {
+        uint32_t km = (uint32_t)raw * 20U;
+        state->service_km = (km > 0xFFFEU) ? 0xFFFEU : (uint16_t)km;
+        state->service_valid = true;
+    }
     state->dirty.telemetry = true;
 }
 

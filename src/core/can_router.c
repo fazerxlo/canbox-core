@@ -81,6 +81,12 @@ void can_router_init(void) {
     s_last_sent_state.audio = s_current_state.audio;
     s_current_state.coolant_temp_c = 0x7F;
     s_current_state.oil_temp_c = 0x7F;
+    s_current_state.oil_level_raw = 0xFF;
+    s_current_state.service_km = 0xFFFF;
+    s_current_state.service_valid = false;
+    s_last_sent_state.oil_level_raw = 0xFF;
+    s_last_sent_state.service_km = 0xFFFF;
+    s_last_sent_state.service_valid = false;
     s_current_state.fuel_liters = 0xFF;
     s_current_state.fuel_percentage = 0xFF;
     s_current_state.trip.instant_fuel_deci = 0xFFFF;
@@ -674,6 +680,9 @@ void can_router_trigger_full_state_push(void) {
     s_last_sent_state.rpm = s_current_state.rpm;
     s_last_sent_state.coolant_temp_c = s_current_state.coolant_temp_c;
     s_last_sent_state.oil_temp_c = s_current_state.oil_temp_c;
+    s_last_sent_state.oil_level_raw = s_current_state.oil_level_raw;
+    s_last_sent_state.service_km = s_current_state.service_km;
+    s_last_sent_state.service_valid = s_current_state.service_valid;
     s_last_sent_state.fuel_liters = s_current_state.fuel_liters;
     s_last_sent_state.fuel_percentage = s_current_state.fuel_percentage;
     s_last_sent_state.fuel_low_warning = s_current_state.fuel_low_warning;
@@ -846,6 +855,9 @@ void can_router_periodic_100ms(void) {
             s_last_sent_state.rpm = s_current_state.rpm;
             s_last_sent_state.coolant_temp_c = s_current_state.coolant_temp_c;
             s_last_sent_state.oil_temp_c = s_current_state.oil_temp_c;
+            s_last_sent_state.oil_level_raw = s_current_state.oil_level_raw;
+            s_last_sent_state.service_km = s_current_state.service_km;
+            s_last_sent_state.service_valid = s_current_state.service_valid;
             s_last_sent_state.fuel_liters = s_current_state.fuel_liters;
             s_last_sent_state.fuel_percentage = s_current_state.fuel_percentage;
             s_last_sent_state.fuel_low_warning = s_current_state.fuel_low_warning;

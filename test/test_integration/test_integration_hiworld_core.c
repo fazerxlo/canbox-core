@@ -1211,7 +1211,8 @@ void test_integration_hiworld_peak_telemetry_1hz_rate_limit_and_ign_reset(void) 
     bool found_1a = false;
     bool found_eb = false;
     for (size_t i = 0; i + 17 <= rx_len; i++) {
-        if (rx_buf[i] == 0x5A && rx_buf[i + 1] == 0xA5 && rx_buf[i + 2] == 0x0C) {
+        if (rx_buf[i] == 0x5A && rx_buf[i + 1] == 0xA5 &&
+            (rx_buf[i + 2] == 0x0C || rx_buf[i + 2] == 0x10)) {
             if (rx_buf[i + 3] == HIWORLD_CMD_POWERTRAIN_TELEMETRY) {
                 found_1a = true;
                 uint16_t spd_0p1 = (uint16_t)((rx_buf[i + 7] << 8) | rx_buf[i + 8]);

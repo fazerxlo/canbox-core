@@ -70,6 +70,7 @@ void test_peugeot_407_trip_hiworld_boundary_and_null_safety(void);
 void test_peugeot_407_trip_reset_frames(void);
 void test_peugeot_407_telemetry_1a_vector1(void);
 void test_peugeot_407_telemetry_1a_vector2(void);
+void test_peugeot_407_eb_oil_level_and_service(void);
 void test_peugeot_407_telemetry_1a_can_decoding_and_guards(void);
 void test_peugeot_407_verification_vector_4_doors(void);
 void test_peugeot_407_doors_all_open_with_handbrake(void);
@@ -272,6 +273,7 @@ int main(void) {
     RUN_TEST(test_peugeot_407_trip_reset_frames);
     RUN_TEST(test_peugeot_407_telemetry_1a_vector1);
     RUN_TEST(test_peugeot_407_telemetry_1a_vector2);
+    RUN_TEST(test_peugeot_407_eb_oil_level_and_service);
     RUN_TEST(test_peugeot_407_telemetry_1a_can_decoding_and_guards);
     RUN_TEST(test_peugeot_407_verification_vector_4_doors);
     RUN_TEST(test_peugeot_407_doors_all_open_with_handbrake);

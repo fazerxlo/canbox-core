@@ -268,6 +268,11 @@ static void psa_decode_gauges_0x161_profile(const can_frame_t *frame, vehicle_st
     psa_bsi_process_can_0x161(state, frame->data, frame->dlc);
 }
 
+static void psa_decode_maint_0x3a7_profile(const can_frame_t *frame, vehicle_state_t *state) {
+    if (!frame || !state) return;
+    psa_maint_process_can_0x3a7(state, frame->data, frame->dlc);
+}
+
 static void psa_decode_alert_journal_0x120_profile(const can_frame_t *frame, vehicle_state_t *state) {
     if (!frame || !state) return;
     vehicle_alert_item_t items[CANBOX_MAX_ACTIVE_ALERTS] = {0};
@@ -334,6 +339,7 @@ static const profile_can_rule_t s_psa_rules[] = {
     { PSA_CAN_ID_COMBINE_128,        psa_decode_wheel_keys_0x128 },
     { PSA_CAN_ID_BSI_CLIM_12D,       psa_hvac_decode_frame },
     { PSA_CAN_ID_BSI_GAUGES,         psa_decode_gauges_0x161_profile },
+    { PSA_CAN_ID_MAINTENANCE_3A7,    psa_decode_maint_0x3a7_profile },
     { PSA_CAN_ID_ETAT_AUTORADIO,     psa_decode_etat_autoradio_0x165_profile },
     { PSA_CAN_ID_ALERT_MESSAGE,      psa_decode_alert_message_0x1a1_profile },
     { PSA_CAN_ID_RD4_VOLUME,         psa_rd4_decode_frame },

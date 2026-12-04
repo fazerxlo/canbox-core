@@ -500,7 +500,7 @@ static void hiworld_send_telemetry(uint16_t speed, uint16_t rpm, int16_t angle) 
 static void hiworld_send_telemetry_state(const vehicle_state_t *state) {
     if (!state) return;
 
-    uint8_t tx_buf[20];
+    uint8_t tx_buf[24];
     size_t len = build_hiworld_telemetry_1a(state, tx_buf, sizeof(tx_buf));
     if (len > 0) {
         hal_uart_write(tx_buf, len);

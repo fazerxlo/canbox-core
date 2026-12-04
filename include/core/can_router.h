@@ -306,6 +306,9 @@ typedef struct {
     uint8_t                  fuel_liters;       /* 0..100 L, 0xFF = invalid */
     uint8_t                  fuel_percentage;   /* 0..100 %, 0xFF = invalid */
     bool                     fuel_low_warning;  /* true if low fuel warning alert is active */
+    uint8_t                  oil_level_raw;     /* 0x161 B6 raw, scale unverified, 0xFF = invalid */
+    uint16_t                 service_km;        /* 0x3A7 B3..B4 * 20 km, 0xFFFF = invalid */
+    bool                     service_valid;
     vehicle_dirty_flags_t    dirty;
 } vehicle_state_t;
 

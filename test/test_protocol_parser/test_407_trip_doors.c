@@ -684,16 +684,19 @@ void test_peugeot_407_telemetry_1a_vector1(void) {
     };
     TEST_ASSERT_EQUAL_UINT8_ARRAY(expected_1a, out, 17);
 
+    state.oil_level_raw = 0xFF;
+    state.service_km = 0xFFFF;
     uint8_t out_eb[32];
     size_t len_eb = build_hiworld_telemetry_eb(&state, out_eb, sizeof(out_eb));
-    TEST_ASSERT_EQUAL_size_t(17, len_eb);
+    TEST_ASSERT_EQUAL_size_t(21, len_eb);
 
-    const uint8_t expected_eb[17] = {
-        0x5A, 0xA5, 0x0C, 0xEB,
+    const uint8_t expected_eb[21] = {
+        0x5A, 0xA5, 0x10, 0xEB,
         0x03, 0x03, 0x00, 0x32, 0x03, 0x52, 0x5A, 0x5F, 0x2D, 0x44, 0x00, 0x44,
-        0xF1
+        0xFF, 0xFF, 0xFF, 0x00,
+        0xF2
     };
-    TEST_ASSERT_EQUAL_UINT8_ARRAY(expected_eb, out_eb, 17);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(expected_eb, out_eb, 21);
 }
 
 void test_peugeot_407_telemetry_1a_vector2(void) {
@@ -729,16 +732,62 @@ void test_peugeot_407_telemetry_1a_vector2(void) {
     };
     TEST_ASSERT_EQUAL_UINT8_ARRAY(expected_1a, out, 17);
 
+    state.oil_level_raw = 0xFF;
+    state.service_km = 0xFFFF;
     uint8_t out_eb[32];
     size_t len_eb = build_hiworld_telemetry_eb(&state, out_eb, sizeof(out_eb));
-    TEST_ASSERT_EQUAL_size_t(17, len_eb);
+    TEST_ASSERT_EQUAL_size_t(21, len_eb);
 
-    const uint8_t expected_eb[17] = {
-        0x5A, 0xA5, 0x0C, 0xEB,
+    const uint8_t expected_eb[21] = {
+        0x5A, 0xA5, 0x10, 0xEB,
         0x03, 0x00, 0x00, 0x00, 0x02, 0xEE, 0x55, 0x58, 0x2D, 0x44, 0xFF, 0xFF,
-        0x05
+        0xFF, 0xFF, 0xFF, 0x00,
+        0x06
     };
-    TEST_ASSERT_EQUAL_UINT8_ARRAY(expected_eb, out_eb, 17);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(expected_eb, out_eb, 21);
+}
+
+void test_peugeot_407_eb_oil_level_and_service(void) {
+    vehicle_state_t state;
+    memset(&state, 0, sizeof(state));
+    state.oil_level_raw = 0xFF;
+    state.service_km = 0xFFFF;
+    uint8_t eb[24];
+
+    const uint8_t c161[7] = { 0, 0, 0x7B, 68, 0, 0, 0x4D };
+    psa_bsi_process_can_0x161(&state, c161, sizeof(c161));
+    TEST_ASSERT_EQUAL_size_t(21, build_hiworld_telemetry_eb(&state, eb, sizeof(eb)));
+    TEST_ASSERT_EQUAL_UINT8(0x10, eb[2]);
+    TEST_ASSERT_EQUAL_UINT8(0x4D, eb[16]);
+    TEST_ASSERT_EQUAL_UINT8(0x01, eb[19] & 0x03);
+
+    const uint8_t c161_inv[7] = { 0, 0, 0x7B, 68, 0, 0, 0xFF };
+    psa_bsi_process_can_0x161(&state, c161_inv, sizeof(c161_inv));
+    build_hiworld_telemetry_eb(&state, eb, sizeof(eb));
+    TEST_ASSERT_EQUAL_UINT8(0xFF, eb[16]);
+    TEST_ASSERT_EQUAL_UINT8(0x00, eb[19] & 0x01);
+
+    const uint8_t c3a7[8] = { 0x10, 0x00, 0x80, 0x03, 0xDF, 0x08, 0x26, 0x05 };
+    psa_maint_process_can_0x3a7(&state, c3a7, sizeof(c3a7));
+    TEST_ASSERT_EQUAL_UINT16(19820, state.service_km);
+    TEST_ASSERT_TRUE(state.service_valid);
+    build_hiworld_telemetry_eb(&state, eb, sizeof(eb));
+    TEST_ASSERT_EQUAL_UINT8(0x4D, eb[17]);
+    TEST_ASSERT_EQUAL_UINT8(0x6C, eb[18]);
+    TEST_ASSERT_EQUAL_UINT8(0x02, eb[19] & 0x02);
+    uint8_t sum = 0;
+    for (size_t i = 2; i <= 19; i++) sum = (uint8_t)(sum + eb[i]);
+    TEST_ASSERT_EQUAL_UINT8((uint8_t)(sum - 1), eb[20]);
+
+    const uint8_t c3a7_inv[8] = { 0x24, 0xA0, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0x05 };
+    psa_maint_process_can_0x3a7(&state, c3a7_inv, sizeof(c3a7_inv));
+    TEST_ASSERT_EQUAL_UINT16(0xFFFF, state.service_km);
+    TEST_ASSERT_FALSE(state.service_valid);
+    build_hiworld_telemetry_eb(&state, eb, sizeof(eb));
+    TEST_ASSERT_EQUAL_UINT8(0x00, eb[19] & 0x02);
+
+    psa_maint_process_can_0x3a7(&state, c3a7, 4); /* short DLC guard */
+    TEST_ASSERT_FALSE(state.service_valid);
 }
 
 void test_peugeot_407_telemetry_1a_can_decoding_and_guards(void) {
@@ -770,8 +819,8 @@ void test_peugeot_407_telemetry_1a_can_decoding_and_guards(void) {
     const uint8_t can_161_subzero[7] = { 0x00, 0x00, 0x1E, 68, 0x00, 0x00, 0x00 }; /* -10 C */
     psa_bsi_process_can_0x161(&state, can_161_subzero, sizeof(can_161_subzero));
     TEST_ASSERT_EQUAL_INT8(-10, state.oil_temp_c);
-    uint8_t eb_buf[20];
-    TEST_ASSERT_EQUAL_size_t(17, build_hiworld_telemetry_eb(&state, eb_buf, sizeof(eb_buf)));
+    uint8_t eb_buf[24];
+    TEST_ASSERT_EQUAL_size_t(21, build_hiworld_telemetry_eb(&state, eb_buf, sizeof(eb_buf)));
     TEST_ASSERT_EQUAL_UINT8(0x00, eb_buf[11]); /* Clamped to 0x00 for unsigned HU parser */
 
     const uint8_t can_161_hot[7] = { 0x00, 0x00, 0xC8, 68, 0x00, 0x00, 0x00 }; /* 160 C raw */

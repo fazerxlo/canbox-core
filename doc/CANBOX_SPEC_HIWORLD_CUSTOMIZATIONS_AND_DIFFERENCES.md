@@ -132,6 +132,24 @@ This document formally records all customizations, bug fixes, architectural enha
   - Encodes vehicle speed in integer km/h at Bytes 2..3 and RPM at Bytes 4..5, followed by coolant and oil temperatures (Bytes 6..7), fuel level/percentage (Bytes 8..9), and instantaneous fuel (Bytes 10..11).
   - Test suites (`svt/lib/protocols/hiworld.py`) automatically detect both layouts using header signature and RPM position.
 
+#### C. Maintenance Extension (`Cmd 0xEB` Bytes 12..15, payload 12 → 16 bytes)
+Frame: `5A A5 10 EB <16 payload> <cs>` (21 bytes total, `cs = (0x10 + 0xEB + sum(payload) - 1) & 0xFF`).
+
+| Byte | Field | Source | Notes |
+| :--- | :--- | :--- | :--- |
+| 12 | `oil_level_raw` | `0x161` B6 (DLC >= 7) | Forwarded RAW, `0xFF` = invalid. **Oil level scale unverified** (car observed `0x4D..0x51`, workbench `0xFF`); never converted to %. |
+| 13..14 | `service_km` | `0x3A7` B3..B4 (BE u16) `* 20` km | `0xFFFF` = invalid; valid values clamped to `0xFFFE`. |
+| 15 | flags | derived | bit0 `oil_level_valid` (raw != `0xFF`), bit1 `service_valid`, bits 7..2 reserved (0). |
+
+`0x3A7` (DLC 8, 500 ms) real-car payload `10 00 80 03 DF 08 26 05` → raw `0x03DF` = 991 → `service_km = 19820` (`0x4D6C`). `B0/B1/B2/B5/B6/B7` meaning unknown (B5 increments with use): overdue/spanner flags are NOT decoded.
+
+| Evidence (VIN VF36JRHRH21715383) | `0x3A7` B3..B4 raw | Odometer `0x0F6` B2..B4 delta |
+| :--- | :--- | :--- |
+| Start | 991 | — |
+| After 194.2 km | 981 | +194.2 km → 10 units x 20 km = 200 km (≈ 1 unit / 20 km) |
+
+Workbench BSI sends `24 A0 A0 1A 4F 44 C4 05` / `24 A0 00 1A 4F FF FF 05` (second form → raw `0xFFFF` → invalid).
+
 ---
 
 ### 3.4 Doors, Body & Safety Status (`0x12`)
