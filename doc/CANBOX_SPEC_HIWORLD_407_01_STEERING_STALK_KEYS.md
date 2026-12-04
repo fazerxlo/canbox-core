@@ -127,6 +127,9 @@ Directly verified against real OEM Hiworld transmissions and Android `com.qf.veh
 | **Left Stalk Tip Button** | `0x221` Byte 0: `0x01` (`0xC1`) | `0x40` | Left Stalk Tip / Key `0x40` | — | — |
 | **Key Released (Idle)** | `0x21F` Byte 0: `0x00` / `0x221` Bits 3,0: `0` | `0x00` | All Keys Released | `0x00` | `0x00` |
 
+> [!NOTE]
+> **RD4 Tuner / CD Media Track Suppression:** When the RD4's ground-truth source (`0x165` → `actual_rd4_source`) is `PSA_RD4_SRC_TUNER` or `PSA_RD4_SRC_CD`, `0x21F` media track keys (`NEXT`, `PREV`, `SCROLL_UP`, `SCROLL_DOWN`) are consumed directly by the RD4 and suppressed from `Cmd 0x11` forwarding so they do not wake Android media players (which would request audio focus and trigger `Cmd 0xAD 02 01` → AUX Input 1). Non-track stalk keys (`VOL_UP`, `VOL_DOWN`, `MUTE`, `SRC`, `TEL`, `TRIP`) continue forwarding normally.
+
 ---
 
 ### 3.3 RD4 Center Console & Fascia Buttons (`Cmd 0x21` / `ControlPanelKey`)

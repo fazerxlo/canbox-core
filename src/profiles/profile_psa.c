@@ -23,6 +23,11 @@ static void stalk_key_cb(uint8_t key_id, uint8_t state) {
         return;
     }
 
+    const psa_source_arbiter_t *arb = psa_source_arbiter_get_context();
+    bool suppress_media_track = (arb != NULL &&
+        (arb->actual_rd4_source == PSA_RD4_SRC_TUNER ||
+         arb->actual_rd4_source == PSA_RD4_SRC_CD));
+
     switch (key_id) {
         case PSA_STALK_KEY_VOL_UP:
             s_active_state_for_stalk->wheel.active_key = WHEEL_KEY_VOL_UP;
@@ -31,16 +36,16 @@ static void stalk_key_cb(uint8_t key_id, uint8_t state) {
             s_active_state_for_stalk->wheel.active_key = WHEEL_KEY_VOL_DOWN;
             break;
         case PSA_STALK_KEY_NEXT:
-            s_active_state_for_stalk->wheel.active_key = WHEEL_KEY_NEXT;
+            s_active_state_for_stalk->wheel.active_key = suppress_media_track ? WHEEL_KEY_NONE : WHEEL_KEY_NEXT;
             break;
         case PSA_STALK_KEY_PREV:
-            s_active_state_for_stalk->wheel.active_key = WHEEL_KEY_PREV;
+            s_active_state_for_stalk->wheel.active_key = suppress_media_track ? WHEEL_KEY_NONE : WHEEL_KEY_PREV;
             break;
         case PSA_STALK_KEY_SCROLL_UP:
-            s_active_state_for_stalk->wheel.active_key = WHEEL_KEY_SCROLL_UP;
+            s_active_state_for_stalk->wheel.active_key = suppress_media_track ? WHEEL_KEY_NONE : WHEEL_KEY_SCROLL_UP;
             break;
         case PSA_STALK_KEY_SCROLL_DOWN:
-            s_active_state_for_stalk->wheel.active_key = WHEEL_KEY_SCROLL_DOWN;
+            s_active_state_for_stalk->wheel.active_key = suppress_media_track ? WHEEL_KEY_NONE : WHEEL_KEY_SCROLL_DOWN;
             break;
         case PSA_STALK_KEY_SRC:
             s_active_state_for_stalk->wheel.active_key = WHEEL_KEY_SRC;

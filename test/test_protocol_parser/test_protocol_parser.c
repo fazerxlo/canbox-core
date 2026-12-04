@@ -413,6 +413,7 @@ int main(void) {
     extern void test_fail_silent_qualification_and_fault_relock(void);
     extern void test_peugeot_407_rd4_3s_disconnect_watchdog_aborts_21f_and_isotp(void);
     extern void test_peugeot_407_hu_disconnect_fascia_3e5_and_sniffer_watchdog(void);
+    extern void test_peugeot_407_stalk_media_keys_suppressed_on_tuner_and_cd(void);
     RUN_TEST(test_can_sniffer_0xd0_start_stop_and_ack);
     RUN_TEST(test_can_sniffer_dedup_and_delta_trigger);
     RUN_TEST(test_can_sniffer_tx_logging_and_filter_bypass);
@@ -424,6 +425,7 @@ int main(void) {
     RUN_TEST(test_fail_silent_qualification_and_fault_relock);
     RUN_TEST(test_peugeot_407_rd4_3s_disconnect_watchdog_aborts_21f_and_isotp);
     RUN_TEST(test_peugeot_407_hu_disconnect_fascia_3e5_and_sniffer_watchdog);
+    RUN_TEST(test_peugeot_407_stalk_media_keys_suppressed_on_tuner_and_cd);
 
     return UNITY_END();
 }

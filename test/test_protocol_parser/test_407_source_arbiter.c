@@ -1014,3 +1014,93 @@ void test_peugeot_407_hu_disconnect_fascia_3e5_and_sniffer_watchdog(void) {
     TEST_ASSERT_FALSE(can_sniffer_is_active());
     TEST_ASSERT_FALSE(hal_gpio_read(GPIO_PIN_HEADUNIT_POWER));
 }
+
+static bool uart_history_contains_cmd_11_key(uint8_t key_id, uint8_t press_state) {
+    uint8_t buf[512];
+    size_t len = hal_uart_native_get_tx_history(buf, sizeof(buf));
+    for (size_t i = 0; i + 7 < len; i++) {
+        if (buf[i] == 0x5A && buf[i + 1] == 0xA5 &&
+            buf[i + 2] == 0x0A && buf[i + 3] == 0x11 &&
+            buf[i + 6] == key_id && buf[i + 7] == press_state) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool uart_history_contains_any_cmd_11(void) {
+    uint8_t buf[512];
+    size_t len = hal_uart_native_get_tx_history(buf, sizeof(buf));
+    for (size_t i = 0; i + 3 < len; i++) {
+        if (buf[i] == 0x5A && buf[i + 1] == 0xA5 &&
+            buf[i + 2] == 0x0A && buf[i + 3] == 0x11) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void test_peugeot_407_stalk_media_keys_suppressed_on_tuner_and_cd(void) {
+    hu_protocol_set_active(HU_PROTOCOL_HIWORLD);
+    can_router_init();
+    psa_source_arbiter_init();
+
+    /* Establish baseline stalk rotary counter = 0x01 */
+    can_frame_t f_21f_idle = { .id = 0x21F, .dlc = 3, .data = { 0x00, 0x01, 0x00 } };
+    can_router_process_can(&f_21f_idle);
+
+    /* 1. RD4 in Tuner mode (real capture 0x165 = C8 C0 10 00) */
+    can_frame_t f_165_tuner = { .id = 0x165, .dlc = 4, .data = { 0xC8, 0xC0, 0x10, 0x00 } };
+    can_router_process_can(&f_165_tuner);
+    TEST_ASSERT_EQUAL_UINT8(PSA_RD4_SRC_TUNER, psa_source_arbiter_get_context()->actual_rd4_source);
+
+    hal_uart_native_clear_tx_history();
+    can_frame_t f_21f_next   = { .id = 0x21F, .dlc = 3, .data = { 0x80, 0x01, 0x00 } };
+    can_frame_t f_21f_prev   = { .id = 0x21F, .dlc = 3, .data = { 0x40, 0x01, 0x00 } };
+    can_frame_t f_21f_sc_up  = { .id = 0x21F, .dlc = 3, .data = { 0x00, 0x02, 0x00 } };
+    can_frame_t f_21f_sc_dn  = { .id = 0x21F, .dlc = 3, .data = { 0x00, 0x01, 0x00 } };
+    can_router_process_can(&f_21f_next);
+    can_router_process_can(&f_21f_idle);
+    can_router_process_can(&f_21f_prev);
+    can_router_process_can(&f_21f_idle);
+    can_router_process_can(&f_21f_sc_up);
+    can_router_process_can(&f_21f_sc_dn);
+    TEST_ASSERT_FALSE(uart_history_contains_any_cmd_11());
+
+    /* Non-track keys (e.g. VOL_UP) must still forward in Tuner mode */
+    can_frame_t f_21f_vol_up = { .id = 0x21F, .dlc = 3, .data = { 0x08, 0x01, 0x00 } };
+    can_router_process_can(&f_21f_vol_up);
+    can_router_process_can(&f_21f_idle);
+    TEST_ASSERT_TRUE(uart_history_contains_cmd_11_key(0x01, 0x01));
+
+    /* 2. RD4 in CD mode (0x165 = C8 C0 20 00) */
+    can_frame_t f_165_cd = { .id = 0x165, .dlc = 4, .data = { 0xC8, 0xC0, 0x20, 0x00 } };
+    can_router_process_can(&f_165_cd);
+    TEST_ASSERT_EQUAL_UINT8(PSA_RD4_SRC_CD, psa_source_arbiter_get_context()->actual_rd4_source);
+
+    hal_uart_native_clear_tx_history();
+    can_router_process_can(&f_21f_next);
+    can_router_process_can(&f_21f_idle);
+    can_router_process_can(&f_21f_prev);
+    can_router_process_can(&f_21f_idle);
+    can_router_process_can(&f_21f_sc_up);
+    can_router_process_can(&f_21f_sc_dn);
+    TEST_ASSERT_FALSE(uart_history_contains_any_cmd_11());
+
+    /* 3. RD4 in AUX / Input 1 mode (0x165 = C8 C0 40 00): all 4 media keys forward */
+    can_frame_t f_165_aux = { .id = 0x165, .dlc = 4, .data = { 0xC8, 0xC0, 0x40, 0x00 } };
+    can_router_process_can(&f_165_aux);
+    TEST_ASSERT_EQUAL_UINT8(PSA_RD4_SRC_AUX, psa_source_arbiter_get_context()->actual_rd4_source);
+
+    hal_uart_native_clear_tx_history();
+    can_router_process_can(&f_21f_next);
+    can_router_process_can(&f_21f_idle);
+    can_router_process_can(&f_21f_prev);
+    can_router_process_can(&f_21f_idle);
+    can_router_process_can(&f_21f_sc_up);
+    can_router_process_can(&f_21f_sc_dn);
+    TEST_ASSERT_TRUE(uart_history_contains_cmd_11_key(0x08, 0x01)); /* NEXT */
+    TEST_ASSERT_TRUE(uart_history_contains_cmd_11_key(0x09, 0x01)); /* PREV */
+    TEST_ASSERT_TRUE(uart_history_contains_cmd_11_key(0x12, 0x01)); /* SCROLL_UP */
+    TEST_ASSERT_TRUE(uart_history_contains_cmd_11_key(0x11, 0x01)); /* SCROLL_DOWN */
+}
