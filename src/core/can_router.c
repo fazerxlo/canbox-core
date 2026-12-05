@@ -16,6 +16,7 @@ static uint8_t         s_telemetry_periodic_timer = 0;
 static uint8_t         s_audio_sync_timer = 0;
 static uint16_t        s_bulk_resync_timer = 0;
 static bool            s_angle_reverse_synced = false;
+static uint8_t         s_sas_reverse_timer = 0;
 static uint16_t        s_media_resync_timer = 0;
 
 static bool            s_initial_alerts_scanned = false;
@@ -838,6 +839,18 @@ void can_router_periodic_100ms(void) {
         }
     } else {
         s_rd4_inactivity_ticks = 0;
+    }
+
+    // Re-emit SAS (Cmd 0x11) every 300 ms while reverse is engaged so the camera
+    // Activity (opened after the first frame) receives the angle without a wheel turn.
+    if (s_current_state.reverse_gear) {
+        if (++s_sas_reverse_timer >= 3) {
+            s_sas_reverse_timer = 0;
+            hu_protocol_send_steering_angle(s_current_state.steering_angle_deg);
+            s_last_sent_state.steering_angle_deg = s_current_state.steering_angle_deg;
+        }
+    } else {
+        s_sas_reverse_timer = 0;
     }
 
     // Periodic RD4 Source Arbiter tick (100ms)
