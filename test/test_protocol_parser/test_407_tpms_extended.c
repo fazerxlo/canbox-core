@@ -534,7 +534,7 @@ void test_peugeot_407_hvac_hiworld(void) {
     TEST_ASSERT_TRUE(climate.dual_mode);
     TEST_ASSERT_TRUE(climate.aqs_auto);
     TEST_ASSERT_FALSE(climate.recirculate);
-    TEST_ASSERT_EQUAL_UINT8(3, climate.fan_speed);
+    TEST_ASSERT_EQUAL_UINT8(4, climate.fan_speed);
     TEST_ASSERT_EQUAL_UINT8(42, climate.temp_driver);
     TEST_ASSERT_EQUAL_UINT8(42, climate.temp_passenger);
     TEST_ASSERT_EQUAL_UINT8(0, climate.driver_wind_mode);
@@ -547,7 +547,7 @@ void test_peugeot_407_hvac_hiworld(void) {
     TEST_ASSERT_FALSE(climate.rear_defrost);
     TEST_ASSERT_TRUE(climate.power_on);
     TEST_ASSERT_TRUE(climate.ac_on);
-    TEST_ASSERT_EQUAL_UINT8(3, climate.fan_speed);
+    TEST_ASSERT_EQUAL_UINT8(4, climate.fan_speed);
     TEST_ASSERT_EQUAL_UINT8(42, climate.temp_driver);
     TEST_ASSERT_EQUAL_UINT8(42, climate.temp_passenger);
     TEST_ASSERT_EQUAL_UINT8(0, climate.driver_wind_mode);
@@ -602,7 +602,7 @@ void test_peugeot_407_hvac_hiworld(void) {
     TEST_ASSERT_FALSE(climate.recirculate);
     TEST_ASSERT_TRUE(climate.ac_on);
     TEST_ASSERT_TRUE(climate.dual_mode);
-    TEST_ASSERT_EQUAL_UINT8(2, climate.fan_speed);
+    TEST_ASSERT_EQUAL_UINT8(3, climate.fan_speed);
 
     // Vector 10: Front defrost active with AQS intake in 0x1E3, unaffected by 0x1D0
     const uint8_t can_1e3_v10[] = { 0x14, 0xB0, 0x0B, 0x0B, 0x00, 0x00, 0x01, 0x00 };

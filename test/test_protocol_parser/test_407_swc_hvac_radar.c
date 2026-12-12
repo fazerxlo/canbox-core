@@ -489,7 +489,7 @@ void test_peugeot_407_hvac_0x1e3_full_decoding(void) {
     TEST_ASSERT_FALSE(clim.dual_mode);
     TEST_ASSERT_FALSE(clim.recirculate);
     TEST_ASSERT_TRUE(clim.aqs_auto);
-    TEST_ASSERT_EQUAL_UINT8(2, clim.fan_speed);
+    TEST_ASSERT_EQUAL_UINT8(3, clim.fan_speed);
     TEST_ASSERT_EQUAL_UINT8(42, clim.temp_driver);    /* peugeot_temp_map[0x0B = 11] = 42 (21.0 C) */
     TEST_ASSERT_EQUAL_UINT8(42, clim.temp_passenger); /* peugeot_temp_map[0x0B = 11] = 42 (21.0 C) */
 

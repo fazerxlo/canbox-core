@@ -354,7 +354,7 @@ void psa_hvac_process_can_0x1e3(vehicle_climate_t *climate, const uint8_t *data,
      * Byte 4: Airflow distribution pattern left (bits 7:4)
      * Byte 5: Airflow distribution pattern right (bits 7:4)
      * Byte 6:
-     *   Bits 3:0: Display fan bars (0..7, 0xF=Max)
+     *   Bits 3:0: Display fan bars (0..7 -> fan 1..8, 0xF=OFF)
      */
     climate->power_on  = ((data[0] & 0x20) == 0);
     climate->ac_on     = ((data[0] & 0x40) == 0);
@@ -393,11 +393,13 @@ void psa_hvac_process_can_0x1e3(vehicle_climate_t *climate, const uint8_t *data,
     }
 
     if (dlc >= 7) {
+        /* Real-car ground truth (fan.csv): B6[3:0] = 0x0F means blower OFF
+         * (climate off / fan 0), NOT max. Active steps are raw 0..7 -> fan 1..8. */
         uint8_t fan_bars = data[6] & 0x0F;
-        if (fan_bars == 0x0F) {
-            climate->fan_speed = 8;
-        } else if (fan_bars <= 8) {
-            climate->fan_speed = fan_bars;
+        if (fan_bars >= 8 || !climate->power_on) {
+            climate->fan_speed = 0;
+        } else {
+            climate->fan_speed = (uint8_t)(fan_bars + 1);
         }
         psa_clim_sync_1ed_from_1e3(data, dlc);
     }
