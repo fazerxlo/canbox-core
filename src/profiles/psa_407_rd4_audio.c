@@ -9,8 +9,6 @@ static void psa_rd4_send_isotp_fc(const vehicle_radio_t *radio, uint32_t fc_can_
     if (!radio || !radio->present || can_router_is_bus_sleeping() || psa_car_config_is_mdf_present()) {
         return;
     }
-    /* OEM EMF responds ~2 ms after First Frame completes */
-    hal_delay_ms(2);
 
     can_frame_t fc = {0};
     fc.id      = fc_can_id;

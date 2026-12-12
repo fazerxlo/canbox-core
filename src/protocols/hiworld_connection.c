@@ -201,7 +201,7 @@ static void handle_parsed_command(hiworld_connection_ctx_t *ctx, uint8_t cmd_id,
                             can_router_push_climate_doors_dsp();
                             break;
                         case 3:
-                            /* Step 3 (t + 12s): Push lightweight active Radio/CD header status (0x84 / 0x82) */
+                            /* Step 3 (t + 12s): Push lightweight active Radio/CD header status (0x84 / 0x97) */
                             can_router_push_media_header();
                             break;
                         default:

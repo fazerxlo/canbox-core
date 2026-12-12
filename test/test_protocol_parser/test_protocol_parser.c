@@ -149,6 +149,7 @@ void test_peugeot_407_station_list_scroll_closed_loop_success(void);
 void test_peugeot_407_station_list_scroll_timeout_retry_and_abort(void);
 void test_peugeot_407_rd4_f1_key_pulses(void);
 void test_peugeot_407_rd4_f1_preset_navigation(void);
+void test_peugeot_407_def13_dedupe_back_to_back_0x84_on_ad_pair(void);
 void test_peugeot_407_downlink_0x21_fascia_3e5_mdf_gating(void);
 
 // Peugeot 407 Car Configuration & Personalization (SPEC_11) declarations
@@ -352,6 +353,7 @@ int main(void) {
     RUN_TEST(test_peugeot_407_station_list_scroll_timeout_retry_and_abort);
     RUN_TEST(test_peugeot_407_rd4_f1_key_pulses);
     RUN_TEST(test_peugeot_407_rd4_f1_preset_navigation);
+    RUN_TEST(test_peugeot_407_def13_dedupe_back_to_back_0x84_on_ad_pair);
     RUN_TEST(test_peugeot_407_downlink_0x21_fascia_3e5_mdf_gating);
 
     // Peugeot 407 Car Configuration & Personalization (SPEC_11)

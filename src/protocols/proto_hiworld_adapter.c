@@ -55,15 +55,18 @@ static void hiworld_send_wheel_key(const vehicle_wheel_t *wheel);
 static void hiworld_send_doors(const vehicle_doors_t *doors);
 static void hiworld_send_climate(const vehicle_climate_t *climate);
 static void hiworld_send_telemetry_state(const vehicle_state_t *state);
+static void hiworld_send_tpms_discrete(const vehicle_tpms_t *tpms);
 static void hiworld_send_tpms_numeric(const vehicle_tpms_t *tpms);
 static void hiworld_send_trip_instant(const vehicle_trip_t *trip);
 static void hiworld_send_trip1(const vehicle_trip_t *trip);
 static void hiworld_send_trip2(const vehicle_trip_t *trip);
 static void hiworld_send_radar(const vehicle_radar_t *radar);
+static void hiworld_send_alerts_summary(const vehicle_alert_item_t *alerts, uint8_t count);
 static void hiworld_send_audio_settings(const vehicle_audio_settings_t *audio);
 static void hiworld_send_radio_state(const vehicle_radio_t *radio);
 static void hiworld_send_radio_presets(const vehicle_radio_t *radio);
 static void hiworld_send_radio_text(const char *text, uint8_t len);
+static void hiworld_send_media_state(const vehicle_cdc_t *cdc);
 static void hiworld_send_central_state1(const vehicle_config_t *config);
 static void hiworld_send_central_state2(const vehicle_config_t *config, const vehicle_state_t *state);
 
@@ -91,6 +94,15 @@ static void handle_hiworld_query(uint8_t target_cmd) {
             break;
         case 0x15:
             if (st) hiworld_send_trip2(&st->trip);
+            break;
+        case 0x18:
+            if (st) hiworld_send_tpms_discrete(&st->tpms);
+            break;
+        case 0x1A:
+            if (st) {
+                size_t len = build_hiworld_telemetry_1a(st, tx_buf, sizeof(tx_buf));
+                if (len > 0) hal_uart_write(tx_buf, len);
+            }
             break;
         case 0x31:
             if (st) hiworld_send_climate(&st->climate);
@@ -145,23 +157,6 @@ static void handle_hiworld_query(uint8_t target_cmd) {
         case 0x79:
             if (st) hiworld_send_central_state2(&st->config, st);
             break;
-        case 0x82: {
-            const vehicle_audio_settings_t *audio = st ? &st->audio : NULL;
-            uint8_t payload[8] = {0};
-            if (audio) {
-                payload[0] = (uint8_t)((audio->is_muted ? 0x80 : 0x00) | (audio->active_mode & 0x0F));
-                payload[1] = audio->bass;
-                payload[2] = audio->treble;
-                payload[3] = audio->balance;
-                payload[4] = audio->fader;
-                payload[5] = audio->eq_preset;
-                payload[6] = (uint8_t)((audio->loudness ? 0x10 : 0x00) | (audio->speed_volume ? 0x01 : 0x00));
-                payload[7] = audio->master_volume;
-            }
-            size_t len = proto_hiworld_serialize(HIWORLD_CMD_SOUND_EFFECT, payload, sizeof(payload), tx_buf, sizeof(tx_buf));
-            if (len > 0) hal_uart_write(tx_buf, len);
-            break;
-        }
         case 0x84:
             hiworld_send_radio_state(st ? &st->media.radio : NULL);
             break;
@@ -173,12 +168,28 @@ static void handle_hiworld_query(uint8_t target_cmd) {
                 hiworld_send_radio_text(st->media.radio.radio_text, st->media.radio.radio_text_len);
             }
             break;
+        case 0x97:
+            if (st) hiworld_send_media_state(&st->media.cdc);
+            break;
         case 0xC1: {
             static const uint8_t units[3] = { 0x28, 0x20, 0x00 };
             size_t len = proto_hiworld_serialize(HIWORLD_CMD_UNIT_INFO, units, 3, tx_buf, sizeof(tx_buf));
             if (len > 0) hal_uart_write(tx_buf, len);
             break;
         }
+        case 0xEA:
+            if (st && st->alerts.active_count > 0) {
+                hiworld_send_alerts_summary(st->alerts.active_items, st->alerts.active_count);
+            } else {
+                hiworld_send_alerts_summary(NULL, 0);
+            }
+            break;
+        case 0xEB:
+            if (st) {
+                size_t len = build_hiworld_telemetry_eb(st, tx_buf, sizeof(tx_buf));
+                if (len > 0) hal_uart_write(tx_buf, len);
+            }
+            break;
         case 0xF0:
             hiworld_conn_send_version(&s_hw_conn_ctx);
             break;
@@ -206,9 +217,11 @@ static void on_hiworld_packet_received(const hiworld_packet_t *packet) {
      * For every valid packet received with CmdID != 0xFE and CmdID != 0xFF,
      * the MCU returns an acknowledgment frame:
      * TX [0x5A, 0xA5, 0x01, 0xFF, RxCmdID, (RxCmdID - 1) & 0xFF]
-     * Note: CAR_TYPE_SET (0x24) is already acknowledged in hiworld_connection.c
+     * Note: CAR_TYPE_SET (0x24) and VERSION_QUERY (0x30) are handled directly in hiworld_connection.c.
      */
-    if (packet->cmd != 0xFE && packet->cmd != 0xFF && packet->cmd != HIWORLD_CMD_CAR_TYPE_SET) {
+    if (packet->cmd != 0xFE && packet->cmd != 0xFF &&
+        packet->cmd != HIWORLD_CMD_CAR_TYPE_SET &&
+        packet->cmd != HIWORLD_CMD_VERSION_QUERY) {
         uint8_t ack_payload[1] = { packet->cmd };
         uint8_t tx_ack[6];
         size_t ack_len = proto_hiworld_serialize(HIWORLD_CMD_HEARTBEAT, ack_payload, 1, tx_ack, sizeof(tx_ack));

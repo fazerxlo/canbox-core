@@ -990,6 +990,10 @@ void can_router_periodic_100ms(void) {
     hu_protocol_send_heartbeat();
 }
 
+void can_router_poll_10ms(uint32_t now_ms) {
+    psa_source_arbiter_poll(now_ms);
+}
+
 const vehicle_state_t *can_router_get_state(void) {
     return &s_current_state;
 }

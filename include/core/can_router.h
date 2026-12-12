@@ -324,6 +324,7 @@ void can_router_rebuild_filter(void);
 bool can_router_is_id_allowed(uint32_t can_id);
 void can_router_process_can(const can_frame_t *frame);
 void can_router_process_uart_byte(uint8_t byte);
+void can_router_poll_10ms(uint32_t now_ms);
 void can_router_periodic_100ms(void);
 const vehicle_state_t *can_router_get_state(void);
 bool can_router_reset_trip(uint8_t trip_index);

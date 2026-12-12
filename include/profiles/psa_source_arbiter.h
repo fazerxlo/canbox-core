@@ -48,6 +48,7 @@ void psa_source_arbiter_trigger_station_list(void);
 void psa_source_arbiter_update_stalk_rotary(uint8_t rotary_cnt);
 uint8_t psa_source_arbiter_get_stalk_rotary(void);
 void psa_source_arbiter_process_can_0x165(uint8_t source_mode, uint8_t power_status);
+void psa_source_arbiter_poll(uint32_t now_ms);
 void psa_source_arbiter_tick_100ms(void);
 const psa_source_arbiter_t *psa_source_arbiter_get_context(void);
 struct vehicle_radio;

@@ -122,29 +122,39 @@ The CAN box translates these parameters into Hiworld trip computer packets (`Cmd
   - Reset Trip 1: `5A A5 04 1B 02 02 01 FF 22` $\longrightarrow$ Injects CAN `0x167` with `8A 06 FF FF 7F FF 00 00` (**Check `payload[1] != 0x00`** to ignore tab navigation; OpenCanbox holds `0x8A` for 20 ticks / 2000 ms @ 100 ms cadence then clears the reset bit to `0A 06 FF FF 7F FF 00 00`; `B4..B5 = 7F FF` per RT4 SW 8.31 `MSG_Emission_Default_Values_Tab[8]`)
   - Reset Trip 2: `5A A5 04 1B 03 03 01 FF 24` $\longrightarrow$ Injects CAN `0x167` with `4C 06 FF FF 7F FF 00 00` (OpenCanbox holds `0x4C` for 20 ticks / 2000 ms @ 100 ms cadence then clears the reset bit to `0C 06 FF FF 7F FF 00 00`; `B4..B5 = 7F FF` per RT4 SW 8.31 `MSG_Emission_Default_Values_Tab[8]`)
 
-### 3.5 Hiworld Powertrain & Fluid Telemetry (`Cmd 0x1A` / `com.qf.vehicle`)
-- **Sync Header:** `0x5A 0xA5`
-- **Length ($L$):** `0x0C` (12 payload bytes)
-- **Command ID:** `0x1A` (26 decimal)
-- **Transmission:** Strictly rate-limited to **max 1 Hz** (every 1000 ms) while ignition is ON (+APC / `0x0F6` Byte 0 Bit 3 set), regardless of RPM/speed delta, to avoid UART flooding. Suppressed during active CAN sniffer mode.
+### 3.5 Hiworld Powertrain (`Cmd 0x1A`) & Extended Fluid/Service Telemetry (`Cmd 0xEB`)
+- **Transmission:** Strictly rate-limited to **max 1 Hz** (every 1000 ms) while ignition is ON (+APC / `0x0F6` Byte 0 Bit 3 set), regardless of RPM/speed delta, to avoid UART flooding. Suppressed during active CAN sniffer mode. Both `Cmd 0x1A` and `Cmd 0xEB` are also individually queryable via `Cmd 0x6A [0x1A]` / `Cmd 0x6A [0xEB]`.
 - **Peak (Max) per Ignition Cycle:** `0x0B6` tracks the maximum observed RPM (`state->rpm`) and speed (`state->speed_kmh`) within the current ignition cycle and resets both to `0` on the next ignition ON transition (`VEHICLE_IGNITION_OFF`/`ACC` → `VEHICLE_IGNITION_ON`).
-- **Payload Layout (12 Bytes - Big Endian):**
-  - `Byte 0`: Status flags bitmask:
-    - Bit 0: ACC/Ignition ON (`1=ON`)
-    - Bit 1: Engine Running (`1=Running` if RPM > 400)
-    - Bit 2: Reverse (`1=Reverse`)
-    - Bit 3: Handbrake (`1=Engaged`)
-    - Bit 4: Low Fuel Warning (`1=Active`)
+- **Checksum:** `((Length + CmdID + sum(Payload)) - 1) & 0xFF`
+
+#### 3.5.1 Standard Powertrain Telemetry (`Cmd 0x1A` — 12 Payload Bytes, `WcComDataParser` Compatible)
+- **Wire Frame:** `5A A5 0C 1A [12 Bytes] Checksum`
+- **Payload Layout (Big-Endian):**
+  - `Byte 0`: Validity bitmask (`0x35` when active: Basic `0x01` | Speed `0x04` | SAS `0x10` | RPM `0x20`; `0x21` when idle)
+  - `Byte 1`: Power / status flags (`Bit 0`=Ignition ON, `Bit 1`=Reverse, `Bit 3`=Handbrake, `Bit 4`=Low Fuel Warning)
+  - `Byte 2`: Gear position (`0=P`, `1=R`, `2=N`, `3=D`, `4=M1`, etc.)
+  - `Byte 3..4`: Vehicle speed in `0.1 km/h` (`speed_kmh * 10`, or `0xFFFF` if invalid)
+  - `Byte 5`: Display mode latch (`0x05`)
+  - `Byte 6..7`: Steering wheel angle in whole degrees (`int16` BE, inverted `-angle_deg` for Hiworld)
+  - `Byte 8`: Reverse camera trigger (`0x01` if reverse, else `0x00`)
+  - `Byte 9..10`: Engine RPM (`uint16` BE from `0x0B6`)
+  - `Byte 11`: Reserved (`0x00`)
+
+#### 3.5.2 Extended Powertrain, Fluids & Service Telemetry (`Cmd 0xEB` — 16 Payload Bytes, `com.qf.vehicle`)
+- **Wire Frame:** `5A A5 10 EB [16 Bytes] Checksum`
+- **Payload Layout (Big-Endian):**
+  - `Byte 0`: Status flags (`Bit 0`=Ignition ON, `Bit 1`=Engine Running `RPM > 400`, `Bit 2`=Reverse, `Bit 3`=Handbrake from `0x128 B0[5]`, `Bit 4`=Low Fuel Warning)
   - `Byte 1`: Gear position (`0=P`, `1=R`, `2=N`, `3=D`, `4=M1`, etc.)
-  - `Byte 2..3`: Vehicle speed in km/h (`read_be16 / 100` from `0x0B6`)
-  - `Byte 4..5`: Engine speed in RPM (`read_be16 >> 3` from `0x0B6`)
+  - `Byte 2..3`: Vehicle speed in `1 km/h` (`uint16` BE from `0x0B6`)
+  - `Byte 4..5`: Engine RPM (`uint16` BE from `0x0B6`)
   - `Byte 6`: Coolant temperature in °C (`(int8_t)(data[1] - 40)` from `0x0F6`, `0x7F` if invalid)
-  - `Byte 7`: Oil temperature in °C (from `0x161` Byte 2, `0x7F` or `0xFF` if invalid)
+  - `Byte 7`: Oil temperature in °C (`raw - 40` from `0x161` Byte 2, clamped `>= 0` for HU unsigned display, `0x7F`/`0xFF` if invalid)
   - `Byte 8`: Fuel remaining in Liters (`0..100 L`, `0xFF` if invalid)
   - `Byte 9`: Fuel percentage (`0..100 %` from `0x161` Byte 3, `0xFF` if invalid)
   - `Byte 10..11`: Instantaneous fuel consumption in $0.1\text{ L/100km}$ (from `0x221`, `0xFFFF` when stationary/undefined)
-- **Checksum:** `((Length + CmdID + sum(Payload)) - 1) & 0xFF`
-- **Wire Frame:** `5A A5 0C 1A [12 Bytes] Checksum`
+  - `Byte 12`: Engine oil level raw (`0x161` Byte 6, `0xFF` if invalid)
+  - `Byte 13..14`: Distance to next service in km (`uint16` BE from `0x3A7`, `0xFFFF` if invalid)
+  - `Byte 15`: Extended validity bitmask (`Bit 0`=oil level valid, `Bit 1`=service distance valid, `Bits 7:2`=reserved)
 
 ### 3.6 Virtual EMF & Instrument Cluster Matrix Emulation (`0x167` RT4 Alignment)
 In vehicles with the factory Multifunction Display removed, OpenCanbox emulates the OEM RT4 / EMF display master behavior on CAN ID **`0x167`** (DLC 8, broadcast every **100 ms / 10 Hz**, which also satisfies the BSI's ~500 ms MFD supervision watchdog required for `0x15B` personalization writes):

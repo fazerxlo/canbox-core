@@ -83,6 +83,7 @@ void test_peugeot_407_rd4_audio_source_switching(void) {
     /* 1. Downlink: Switch RD4 to Tuner (SubCmd 0x03, Param 0x01) */
     hal_can_native_clear_sent_frame();
     psa_source_arbiter_handle_hu_cmd(0x03, 0x01);
+    psa_source_arbiter_poll(hal_get_tick_ms() + STALK_PRESS_DURATION_MS);
     TEST_ASSERT_TRUE(hal_can_native_get_last_sent_frame(&frame_sent));
     TEST_ASSERT_EQUAL_HEX32(0x21F, frame_sent.id);
     TEST_ASSERT_EQUAL_UINT8(3, frame_sent.dlc);
@@ -94,6 +95,7 @@ void test_peugeot_407_rd4_audio_source_switching(void) {
     psa_source_arbiter_update_stalk_rotary(0x42);
     hal_can_native_clear_sent_frame();
     psa_source_arbiter_handle_hu_cmd(0x03, 0x02);
+    psa_source_arbiter_poll(hal_get_tick_ms() + STALK_PRESS_DURATION_MS);
     TEST_ASSERT_TRUE(hal_can_native_get_last_sent_frame(&frame_sent));
     TEST_ASSERT_EQUAL_HEX32(0x21F, frame_sent.id);
     TEST_ASSERT_EQUAL_HEX8(0x00, frame_sent.data[0]);
@@ -289,6 +291,11 @@ void test_peugeot_407_rd4_cd_switch_intermediate_aux1_stepping(void) {
     };
     can_router_process_can(&frame_165_aux1);
 
+    /* Non-blocking settle: Pulse #2 must NOT fire immediately, only after 150 ms settle */
+    TEST_ASSERT_FALSE(hal_can_native_get_last_sent_frame(&frame_pulse));
+    hal_delay_ms(160);
+    psa_source_arbiter_poll(hal_get_tick_ms());
+
     /* Verify Pulse #2 injected automatically after 150 ms settle time */
     TEST_ASSERT_TRUE(hal_can_native_get_last_sent_frame(&frame_pulse));
     TEST_ASSERT_EQUAL_HEX32(0x21F, frame_pulse.id);
@@ -385,6 +392,8 @@ void test_peugeot_407_rd4_confirm_timeout_350ms(void) {
     psa_source_arbiter_handle_hu_cmd(0x03, 0x02);
     can_frame_t frame_pulse;
     TEST_ASSERT_TRUE(hal_can_native_get_last_sent_frame(&frame_pulse));
+    /* Flush pending 60 ms stalk release before checking 300 ms silence */
+    psa_source_arbiter_poll(hal_get_tick_ms() + STALK_PRESS_DURATION_MS);
 
     /* Advance time by 300 ms (before timeout): tick_100ms should NOT retransmit pulse */
     hal_delay_ms(300);
@@ -618,6 +627,7 @@ void test_peugeot_407_rd4_f1_key_pulses(void) {
     /* 1. STEP_DOWN (0x01) -> Prev Track / Seek- pulse (0x40) on 0x21F */
     hal_can_native_clear_sent_frame();
     psa_source_arbiter_handle_f1_cmd(0x01, 0x00);
+    psa_source_arbiter_poll(hal_get_tick_ms() + STALK_PRESS_DURATION_MS);
     count = hal_can_native_get_sent_history(history, 4);
     TEST_ASSERT_EQUAL_UINT32(2, count);
     TEST_ASSERT_EQUAL_HEX32(0x21F, history[0].id);
@@ -628,6 +638,7 @@ void test_peugeot_407_rd4_f1_key_pulses(void) {
     /* 2. SEEK_UP (0x04) -> Next Track / Seek+ pulse (0x80) on 0x21F */
     hal_can_native_clear_sent_frame();
     psa_source_arbiter_handle_f1_cmd(0x04, 0x00);
+    psa_source_arbiter_poll(hal_get_tick_ms() + STALK_PRESS_DURATION_MS);
     count = hal_can_native_get_sent_history(history, 4);
     TEST_ASSERT_EQUAL_UINT32(2, count);
     TEST_ASSERT_EQUAL_HEX32(0x21F, history[0].id);
@@ -637,6 +648,7 @@ void test_peugeot_407_rd4_f1_key_pulses(void) {
     /* 3. BAND_CYCLE (0x09) -> Stalk Source key pulse (0x02) on 0x21F */
     hal_can_native_clear_sent_frame();
     psa_source_arbiter_handle_f1_cmd(0x09, 0x00);
+    psa_source_arbiter_poll(hal_get_tick_ms() + STALK_PRESS_DURATION_MS);
     count = hal_can_native_get_sent_history(history, 4);
     TEST_ASSERT_EQUAL_UINT32(2, count);
     TEST_ASSERT_EQUAL_HEX32(0x21F, history[0].id);
@@ -646,6 +658,7 @@ void test_peugeot_407_rd4_f1_key_pulses(void) {
     /* 4. CD_PLAY_PAUSE (0x12) -> Stalk Chorded Mute (0x0C) on 0x21F */
     hal_can_native_clear_sent_frame();
     psa_source_arbiter_handle_f1_cmd(0x12, 0x00);
+    psa_source_arbiter_poll(hal_get_tick_ms() + STALK_PRESS_DURATION_MS);
     count = hal_can_native_get_sent_history(history, 4);
     TEST_ASSERT_EQUAL_UINT32(2, count);
     TEST_ASSERT_EQUAL_HEX32(0x21F, history[0].id);
@@ -688,6 +701,7 @@ void test_peugeot_407_rd4_f1_preset_navigation(void) {
      * Delta = (6 - 2) = 4 > 3 -> scroll DOWN (6 - 4) = 2 steps */
     hal_can_native_clear_sent_frame();
     psa_source_arbiter_handle_f1_cmd(0x07, 0x06);
+    psa_source_arbiter_poll(hal_get_tick_ms() + STALK_PRESS_DURATION_MS);
     can_frame_t history[4];
     size_t count = hal_can_native_get_sent_history(history, 4);
     TEST_ASSERT_EQUAL_UINT32(2, count);
@@ -703,7 +717,10 @@ void test_peugeot_407_rd4_f1_preset_navigation(void) {
     };
     can_router_process_can(&frame_225_manual);
     hal_can_native_clear_sent_frame();
+    uint32_t t0 = hal_get_tick_ms();
     psa_source_arbiter_handle_f1_cmd(0x07, 0x03);
+    psa_source_arbiter_poll(t0 + STALK_PRESS_DURATION_MS);
+    psa_source_arbiter_poll(t0 + 2u * STALK_PRESS_DURATION_MS);
     count = hal_can_native_get_sent_history(history, 4);
     TEST_ASSERT_EQUAL_UINT32(3, count);
     TEST_ASSERT_EQUAL_HEX8(10, history[0].data[1]); /* Click to enter ring: 9 -> 10 */
@@ -736,6 +753,7 @@ void test_peugeot_407_downlink_0x21_fascia_3e5_mdf_gating(void) {
     ((vehicle_state_t *)can_router_get_state())->media.radio.present = true;
     hal_can_native_clear_sent_frame();
     psa_source_arbiter_handle_downlink_key(0x26, 1);
+    psa_source_arbiter_poll(hal_get_tick_ms() + STALK_PRESS_DURATION_MS);
     can_frame_t history[4];
     size_t count = hal_can_native_get_sent_history(history, 4);
     TEST_ASSERT_EQUAL_UINT32(2, count);
@@ -1103,4 +1121,29 @@ void test_peugeot_407_stalk_media_keys_suppressed_on_tuner_and_cd(void) {
     TEST_ASSERT_TRUE(uart_history_contains_cmd_11_key(0x09, 0x01)); /* PREV */
     TEST_ASSERT_TRUE(uart_history_contains_cmd_11_key(0x12, 0x01)); /* SCROLL_UP */
     TEST_ASSERT_TRUE(uart_history_contains_cmd_11_key(0x11, 0x01)); /* SCROLL_DOWN */
+}
+
+void test_peugeot_407_def13_dedupe_back_to_back_0x84_on_ad_pair(void) {
+    can_router_init();
+    psa_source_arbiter_init();
+
+    /* RD4 already on AUX 1 */
+    can_frame_t f_165_aux = { .id = 0x165, .dlc = 4, .data = { 0xC8, 0xC0, 0x40, 0x00 } };
+    can_router_process_can(&f_165_aux);
+    TEST_ASSERT_EQUAL_UINT8(PSA_RD4_SRC_AUX, psa_source_arbiter_get_reported_source());
+
+    /* Back-to-back AD 03 03 + AD 02 01 (within 50 ms) must emit only ONE Cmd 0x84 */
+    hal_uart_native_clear_tx_history();
+    psa_source_arbiter_handle_hu_cmd(0x03, 0x03);
+    psa_source_arbiter_handle_hu_cmd(0x02, 0x01);
+
+    uint8_t buf[256];
+    size_t len = hal_uart_native_get_tx_history(buf, sizeof(buf));
+    uint8_t count_0x84 = 0;
+    for (size_t i = 0; i + 3 < len; i++) {
+        if (buf[i] == 0x5A && buf[i + 1] == 0xA5 && buf[i + 3] == 0x84) {
+            count_0x84++;
+        }
+    }
+    TEST_ASSERT_EQUAL_UINT8(1, count_0x84);
 }

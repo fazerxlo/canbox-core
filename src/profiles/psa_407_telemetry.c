@@ -296,16 +296,18 @@ hal_status_t psa_trip_send_reset(uint8_t trip_index) {
 /* --------------------------------------------------------------------------
  * 2.1 Direct TPMS Numeric Readings & Fault Classification
  * -------------------------------------------------------------------------- */
+static bool     s_has_3a1_rx = false;
 static uint32_t s_last_3a1_time_ms = 0;
 
 static inline bool psa_tpms_has_direct_pressures(void) {
-    if (s_last_3a1_time_ms == 0) {
+    if (!s_has_3a1_rx) {
         return false;
     }
     return (uint32_t)(hal_get_tick_ms() - s_last_3a1_time_ms) < 3000;
 }
 
 void psa_tpms_init(vehicle_tpms_t *tpms) {
+    s_has_3a1_rx = false;
     s_last_3a1_time_ms = 0;
     if (!tpms) return;
     memset(tpms, 0, sizeof(vehicle_tpms_t));
@@ -358,7 +360,8 @@ void psa_tpms_process_can_0x3a1(vehicle_tpms_t *tpms, const uint8_t *data, uint8
     if (!tpms || !data || dlc < 4) return;
 
     uint32_t now = hal_get_tick_ms();
-    s_last_3a1_time_ms = (now == 0) ? 1 : now;
+    s_has_3a1_rx = true;
+    s_last_3a1_time_ms = now;
 
     tpms->pressure_bar_deci[0] = psa_tpms_scale_0x3a1_raw(data[0]);        /* FL */
     tpms->pressure_bar_deci[1] = psa_tpms_scale_0x3a1_raw(data[1]);        /* FR */

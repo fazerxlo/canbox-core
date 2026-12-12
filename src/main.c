@@ -35,6 +35,7 @@ int main(void) {
         if ((now - last_sniffer_tick) >= 10) {
             last_sniffer_tick = now;
             can_sniffer_poll_10ms(now);
+            can_router_poll_10ms(now);
         }
 
         if ((now - last_heartbeat) >= 100) {

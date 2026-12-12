@@ -73,9 +73,9 @@ Embedded C99 CAN-to-UART bridge for **Peugeot 407 (PSA CAN2004 Comfort @ 125 kbp
 ### Key State-Machine & Timing Rules
 * **RD4 (`0x165` Authority):** `0x165` owns `present`, `sleep`, `power_status`, and `source_mode` (`<0x20` Tuner, `0x20` CD, `0x31` CDC, `0x40..0x41` AUX, `0xFF` OFF). Sub-frames (`0x225`, `0x2A5`, `0x0A4`, `0x3A5`, etc.) update cached fields without powering radio ON or overwriting `source_mode >= 0x20`. `0x265` owns `TA` (`0x80`) when present (`0x225` fallback only). CD (`0x325`/`0x365`/`0x3A5`) and CDC (`0x3A6`) are isolated by `source_mode`.
 * **Single-Authority Multi-Frame Isolation:**
-  - **HVAC:** `0x1E3` owns all climate fields (`power_on`, `ac_on`, `auto_mode`, `dual_mode`, `front_max_defrost`, `recirculate`, `aqs_auto`, setpoints, airflow, `fan_speed` in `data[6] & 0x0F`, `rear_defrost` in `B1 Bit 3`). `0x1D0` (DLC 7) updates **only** `rear_defrost` (`B0 Bit 6`, `0x40`).
+  - **HVAC:** `0x1E3` owns climate UI fields (`B6[3:0]` blower `0..7` -> `1..8`, `>=8` / `0x0F` -> `0` OFF). Latched `rear_defrost` comes strictly from `0x227 B1[2]` (primary) / `0x12D B6[6]` (fallback); `0x1D0 B0[6]` and `0x1E3 B1[3]` are momentary pulses.
   - **Keys vs Lights:** SWC/stalk keys come strictly from edge-triggered `0x21F`/`0x221`; `0x128` updates **only** `state->lights` (B4).
-  - **Body:** Once `0x0F6` is seen, it owns `ignition_on` and `reverse_gear` (`0x036` fallback only). Handbrake comes strictly from `0x128` B0[5] (`0x20`) (never `0x036` or `0x220`).
+  - **Body:** Once `0x0F6` is seen, it owns `ignition_on` and `reverse_gear` (`0x036` fallback only). Handbrake comes strictly from `0x128` B0[5] (`0x20`) (never `0x036` or `0x220`). `0x220` door bit mapping is verified working in-car — do not invert FL/FR polarity.
   - **BSI Personalization (`0x260`/`0x15B`):** Gate `0x260` on `(B0 & 0x07) == 0x01`, hold cold-boot `0x15B = 07 00 00 00 00 00 00 00` until first valid `0x260`, gate `dirty.config` `0x76`/`0x79` on `active_profile_id != 0` (prevents early `0x036` dimmer updates from emitting all-zero `0x76 00 00`), and keep `vehicle_profile_set_active()` idempotent when profile is unchanged.
 * **Serial Dispatch Classes (38,400 baud):**
   - **Immediate (0 ms, on change):** Keys (`0x11`, `0x21`), Doors (`0x12`), Radar (`0x41`), Alerts (`0x42`, `0xEA`), Audio/DSP (`0x56`, `0x84`–`0x86`, `0x97`).
@@ -87,7 +87,7 @@ Embedded C99 CAN-to-UART bridge for **Peugeot 407 (PSA CAN2004 Comfort @ 125 kbp
 
 ## 3. Strict Engineering Boundaries
 
-* **Pure C99 & Zero Heap:** `-std=c99 -Wall -Wextra -Werror`. No `malloc`/`calloc`/`free` or blocking loops.
+* **Pure C99, Zero Heap & Non-Blocking Timers:** `-std=c99 -Wall -Wextra -Werror`. No `malloc`/`calloc`/`free`, no blocking loops, and **no `hal_delay_ms()`** in `src/profiles/` or `src/protocols/`. Drive sub-100 ms deadlines from `can_router_poll_10ms(now_ms)` using wrap-safe `(int32_t)(now_ms - due_ms) >= 0`. Never encode "never seen" by clamping `now == 0 ? 1 : now` in `uint32_t` elapsed checks (`(uint32_t)(0 - 1)` underflows at cold boot / fast native tests); always use an explicit `bool` valid flag (`s_has_*_rx`).
 * **NUC131 8 KB Physical SRAM Ceiling:** Commercial Raise/Hiworld NUC131 MCUs have **8 KB (`8,192 B`) SRAM** (`7,936 B` usable in `ldscripts/nuc131_app.ld` after `0x20000000..0x200000FF` IAP token reserve), despite PlatformIO's board manifest reporting `16 KB`. Always verify real `.data + .bss <= 6,400 B` via `arm-none-eabi-size .pio/build/raise_nuc131/program` (`>= 1.5 KB` stack headroom for nested `CAN0`/`UART02` ISRs), keep stack arrays `<= 128 B`, and guard `0x20000000` IAP token writes with `#if defined(PLATFORM_NUC131) && defined(APP_BASE_OFFSET)`.
 * **In-Car Comfort Bus & Battery-Sleep Safety:**
   - Gate all periodic Virtual MDF CAN TX (`0x167`, `0x0DF`, `0x1ED`, `0x15B`, `0x525`, `0x3F6`) strictly on derived `state->ignition_state` (`VEHICLE_IGNITION_ON` / `VEHICLE_IGNITION_ACC`), never raw `ignition_on || radio.power_status != 0` (prevents Economy Mode / key-off `0x167` keep-awake deadlocks).

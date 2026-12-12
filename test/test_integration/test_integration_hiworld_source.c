@@ -389,7 +389,12 @@ void test_integration_hiworld_multi_hop_source_switch(void) {
     };
     can_router_process_can(&frame_tuner);
 
-    /* Pulse 2: Injected after Tuner received */
+    /* Non-blocking settle: Pulse 2 fires after 150 ms settle via 10 ms poll */
+    TEST_ASSERT_FALSE(hal_can_native_get_last_sent_frame(&frame_pulse));
+    hal_delay_ms(160);
+    can_router_poll_10ms(hal_get_tick_ms());
+
+    /* Pulse 2: Injected after Tuner received and 150 ms settle elapsed */
     TEST_ASSERT_TRUE(hal_can_native_get_last_sent_frame(&frame_pulse));
     TEST_ASSERT_EQUAL_HEX32(0x21F, frame_pulse.id);
     TEST_ASSERT_TRUE(psa_source_arbiter_is_switching_in_progress());

@@ -1044,10 +1044,25 @@ void test_integration_hiworld_cmd_0x6a_query_handler(void) {
     }
     TEST_ASSERT_TRUE(found_0x41);
 
-    // E. Query specific command: Cmd 0x82 (Sound Effect): 5A A5 01 6A 82 EC
-    const uint8_t q_sound[] = { 0x5A, 0xA5, 0x01, 0x6A, 0x82, 0xEC };
+    // E. Query specific command: Cmd 0x56 (Audio/DSP): 5A A5 01 6A 56 C0
+    const uint8_t q_sound[] = { 0x5A, 0xA5, 0x01, 0x6A, 0x56, 0xC0 };
     for (size_t i = 0; i < sizeof(q_sound); i++) {
         can_router_process_uart_byte(q_sound[i]);
+    }
+    rx_len = read_uart_output(rx_buf, sizeof(rx_buf));
+    bool found_0x56 = false;
+    for (size_t i = 0; i + 3 < rx_len; i++) {
+        if (rx_buf[i] == 0x5A && rx_buf[i+1] == 0xA5 && rx_buf[i+3] == 0x56) {
+            found_0x56 = true;
+            break;
+        }
+    }
+    TEST_ASSERT_TRUE(found_0x56);
+
+    // E2. Query removed alias Cmd 0x82 must NOT emit Cmd 0x82 (C-015): 5A A5 01 6A 82 EC
+    const uint8_t q_82[] = { 0x5A, 0xA5, 0x01, 0x6A, 0x82, 0xEC };
+    for (size_t i = 0; i < sizeof(q_82); i++) {
+        can_router_process_uart_byte(q_82[i]);
     }
     rx_len = read_uart_output(rx_buf, sizeof(rx_buf));
     bool found_0x82 = false;
@@ -1057,7 +1072,50 @@ void test_integration_hiworld_cmd_0x6a_query_handler(void) {
             break;
         }
     }
-    TEST_ASSERT_TRUE(found_0x82);
+    TEST_ASSERT_FALSE(found_0x82);
+
+    // E3. Query extended targets added in CASE-006 (0x18, 0x1A, 0xEB, 0x97, 0xEA)
+    can_frame_t tpms_valid = { .id = 0x1E1, .dlc = 8, .data = { 0x80, 0x80, 0x80, 0x80, 0x80, 0xE0, 0x00, 0x00 } };
+    can_router_process_can(&tpms_valid);
+    while (read_uart_output(rx_buf, sizeof(rx_buf)) > 0) {}
+
+    const uint8_t q_targets[] = { 0x18, 0x1A, 0xEB, 0x97, 0xEA };
+    for (size_t t = 0; t < sizeof(q_targets); t++) {
+        uint8_t tgt = q_targets[t];
+        uint8_t cs = (uint8_t)((0x01u + 0x6Au + tgt - 1u) & 0xFFu);
+        uint8_t q_pkt[6] = { 0x5A, 0xA5, 0x01, 0x6A, tgt, cs };
+        for (size_t i = 0; i < sizeof(q_pkt); i++) {
+            can_router_process_uart_byte(q_pkt[i]);
+        }
+        rx_len = read_uart_output(rx_buf, sizeof(rx_buf));
+        bool found_tgt = false;
+        for (size_t i = 0; i + 3 < rx_len; i++) {
+            if (rx_buf[i] == 0x5A && rx_buf[i+1] == 0xA5 && rx_buf[i+3] == tgt) {
+                found_tgt = true;
+                break;
+            }
+        }
+        TEST_ASSERT_TRUE(found_tgt);
+    }
+
+    // E4. Direct Version Query Cmd 0x30 emits 0xF0 without trailing 0xFF 0x30 ACK (CASE-006)
+    const uint8_t q_30[] = { 0x5A, 0xA5, 0x00, 0x30, 0x2F };
+    for (size_t i = 0; i < sizeof(q_30); i++) {
+        can_router_process_uart_byte(q_30[i]);
+    }
+    rx_len = read_uart_output(rx_buf, sizeof(rx_buf));
+    bool found_30_f0 = false;
+    bool found_30_ack = false;
+    for (size_t i = 0; i + 4 < rx_len; i++) {
+        if (rx_buf[i] == 0x5A && rx_buf[i+1] == 0xA5 && rx_buf[i+3] == 0xF0) {
+            found_30_f0 = true;
+        }
+        if (rx_buf[i] == 0x5A && rx_buf[i+1] == 0xA5 && rx_buf[i+3] == 0xFF && rx_buf[i+4] == 0x30) {
+            found_30_ack = true;
+        }
+    }
+    TEST_ASSERT_TRUE(found_30_f0);
+    TEST_ASSERT_FALSE(found_30_ack);
 
     // F. Query specific command: Cmd 0xF0 (Version): 5A A5 01 6A F0 5A
     const uint8_t q_ver[] = { 0x5A, 0xA5, 0x01, 0x6A, 0xF0, 0x5A };

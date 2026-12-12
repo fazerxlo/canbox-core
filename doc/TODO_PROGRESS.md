@@ -42,7 +42,8 @@
 | `[x]` | `0x13` | Instantaneous Trip | `0x0B` | `0x221` | `psa_407_telemetry.c`, `hiworld_psa_builders.c` | `CANBOX_SPEC_HIWORLD_407_06_TRIP_COMPUTER_TELEMETRY.md` |
 | `[x]` | `0x14` | Trip 1 Telemetry | `0x07` | `0x2A1` | `psa_407_telemetry.c`, `hiworld_psa_builders.c` | Avg fuel, avg speed, distance |
 | `[x]` | `0x15` | Trip 2 Telemetry | `0x07` | `0x261` | `psa_407_telemetry.c`, `hiworld_psa_builders.c` | Avg fuel, avg speed, distance |
-| `[x]` | `0x1A` | Powertrain & Fluid Telemetry | `0x11` | `0x0B6`, `0x0F6`, `0x161`, `0x221` | `psa_407_telemetry.c`, `hiworld_psa_builders.c` | Speed, RPM, Coolant, Oil temp, Fuel L & %, 5 Hz periodic / delta |
+| `[x]` | `0x1A` | Powertrain Telemetry | `0x0C` | `0x0B6`, `0x0F6`, `0x10B` | `psa_407_telemetry.c`, `hiworld_psa_builders.c` | Speed (0.1 km/h), RPM, SAS, Gear, flags (`1 Hz` periodic) |
+| `[x]` | `0xEB` | Extended Fluids & Service | `0x10` | `0x0B6`, `0x0F6`, `0x161`, `0x221`, `0x3A7` | `psa_407_telemetry.c`, `hiworld_psa_builders.c` | Speed (1 km/h), RPM, Coolant/Oil temp, Fuel L/%, Oil lvl, Service km (`1 Hz`) |
 | `[x]` | `0x18` | TPMS Discrete Warnings | `0x06` | `0x3A1`, `0x1E1` | `hiworld_psa_builders.c`, `proto_hiworld_adapter.c` | FL, FR, RL, RR status: normal, low, flat, missing |
 | `[x]` | `0x21` | Console Panel Buttons | `0x02` | `0x3E5` | `psa_407_hvac_body.c`, `proto_hiworld_adapter.c` | `PanelMap_407_06` (`0x07` Dark, `0x17` FM, `0x28` Clim, `0x40` Trip) |
 | `[ ]` | `0x22` | Console Rotary Encoders | `0x02` | `0x3E5` | `hiworld_connection.h` | Vol/tune knob cumulative delta (volume HUD uses `0x56`) |
@@ -94,7 +95,6 @@
 | `[x]` | `0x7D` | Central Setting Req 2 | `0x03` | `0x15B`/`0x221` | `psa_407_car_config.c` | Remote boot mode, directional xenon, driver profile, TPMS learn |
 | `[-]` | `0x8A`/`0x8B` | Speed Limiter & Cruise Presets | `0x0A` | `0x39B` | `psa_407_car_config.c` | Speed limiter (`0x8A` $\leftrightarrow$ `0x81`) & cruise (`0x8B` $\leftrightarrow$ `0x82`) slots $M_1 \dots M_5$ (`CruiseSpeedFrgment`) |
 | `[ ]` | `0x8C` | AMVAR Sport Mode Switch | `0x02` | `0x39B` | `PEUGEOT_HIWORLD_COMMANDS.md` | Electronically controlled suspension toggle (407 V6) |
-| `[x]` | `0x85` | Alarm Replay Query | `0x02` | `0x39B` | `proto_hiworld_adapter.c` | Replays active alert journal |
 | `[x]` | `0x94` | Software Reset / Ping | `0x01` | N/A | `hiworld_connection.c` | Link liveness / reboot |
 | `[ ]` | `0x9A` | System Language Sync | `0x02` | `0x15B` | `PEUGEOT_HIWORLD_COMMANDS.md` | Sync Android language to instrument cluster / MFD |
 | `[x]` | `0xA1` | Host Audio State Sync | `0x03` | N/A | `proto_hiworld_adapter.c` | Handled to sync Tuner / RD4 state |
