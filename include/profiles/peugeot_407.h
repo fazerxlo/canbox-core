@@ -48,6 +48,8 @@ extern "C" {
 #define PSA_CAN_ID_TRIP_INSTANT     0x221
 #define PSA_CAN_ID_ETAT_TUNER       0x225
 #define PSA_CAN_ID_SWITCH_LEDS_227  0x227
+#define PSA_CAN_ID_DOOR_ECU_L_24C   0x24C  /* Left Door ECU (DLC 5, 100 ms): B4[5] = heated mirror active */
+#define PSA_CAN_ID_DOOR_ECU_R_28C   0x28C  /* Right Door ECU (DLC 5, 100 ms): B4[5] = heated mirror active */
 #define PSA_CAN_ID_CLOCK_228        0x228
 #define PSA_CAN_ID_BSI_PERSO_REQ_15B 0x15B
 #define PSA_CAN_ID_MDF_STATUS_0DF   0x0DF
@@ -184,6 +186,9 @@ void psa_hvac_process_can_0x1e3(vehicle_climate_t *climate, const uint8_t *data,
 void psa_hvac_process_can_0x12d(vehicle_climate_t *climate, const uint8_t *data, uint8_t dlc);
 void psa_hvac_process_can_0x227(vehicle_climate_t *climate, const uint8_t *data, uint8_t dlc);
 void psa_hvac_decode_frame(const can_frame_t *frame, vehicle_state_t *state);
+void psa_hvac_get_dpf_signals(bool *have_227, bool *led_227, bool *mirror_24c, bool *mirror_28c, bool *relay_12d);
+void psa_dpf_periodic_100ms(vehicle_state_t *state);
+bool psa_dpf_is_active(void);
 
 /* --------------------------------------------------------------------------
  * 1.3 Ultrasonic Parking Sensors (Front & Rear AAS)
@@ -445,6 +450,10 @@ void psa_trip_init(void);
 
 #define PSA_JOURNAL_PAYLOAD_BYTES    21
 #define PSA_JOURNAL_TOTAL_BITS       168
+
+/* Synthetic OpenCanbox Extended Alert IDs (Cmd 0xEA, 15-bit reserved range) */
+#define PSA_SYNTH_ALERT_DPF_ACTIVE   0x7F01
+#define PSA_SYNTH_ALERT_DPF_DONE     0x7F02
 
 /* Canonical Hiworld Alert Presets (mOriginalType) */
 #define PSA_HIWORLD_ALERT_GENERAL             0x0000

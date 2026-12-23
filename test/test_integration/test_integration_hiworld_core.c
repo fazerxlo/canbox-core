@@ -1,6 +1,7 @@
 #include <string.h>
 #include "test_integration_common.h"
 #include "core/vehicle_profile.h"
+#include "profiles/peugeot_407.h"
 #include "protocols/proto_hiworld.h"
 #include "protocols/hiworld_connection.h"
 #include "hal/hal_gpio.h"
@@ -1291,6 +1292,129 @@ void test_integration_hiworld_peak_telemetry_1hz_rate_limit_and_ign_reset(void) 
     can_router_process_can(&f_ign_on);
     TEST_ASSERT_EQUAL_UINT16(0, can_router_get_state()->rpm);
     TEST_ASSERT_EQUAL_UINT16(0, can_router_get_state()->speed_kmh);
+}
+
+void test_integration_hiworld_dpf_regen_toast_journal_and_completion(void) {
+    hu_protocol_set_active(HU_PROTOCOL_HIWORLD);
+
+    uint8_t rx_buf[2048];
+    size_t rx_len;
+
+    can_frame_t f_ign_on = { .id = PSA_CAN_ID_BSI_SLOW_DATA, .dlc = 8, .data = { 0x08, 0x78, 0, 0, 0, 0xFF, 0xFF, 0 } };
+    can_frame_t f_rpm_1500 = { .id = PSA_CAN_ID_FAST_DYNAMIC, .dlc = 8, .data = { 0x2E, 0xE0, 0, 0, 0, 0, 0, 0 } };
+    can_frame_t f_227_off = { .id = PSA_CAN_ID_SWITCH_LEDS_227, .dlc = 4, .data = { 0x00, 0x00, 0x00, 0x00 } };
+    can_frame_t f_227_on  = { .id = PSA_CAN_ID_SWITCH_LEDS_227, .dlc = 4, .data = { 0x00, 0x04, 0x00, 0x00 } };
+    can_frame_t f_24c_on  = { .id = PSA_CAN_ID_DOOR_ECU_L_24C, .dlc = 5, .data = { 0x04, 0x00, 0x00, 0x00, 0x20 } };
+    can_frame_t f_24c_off = { .id = PSA_CAN_ID_DOOR_ECU_L_24C, .dlc = 5, .data = { 0x04, 0x00, 0x00, 0x00, 0x00 } };
+    can_frame_t f_12d_on  = { .id = PSA_CAN_ID_BSI_CLIM_12D, .dlc = 8, .data = { 0, 0, 0, 0, 0, 0, 0x40, 0 } };
+    can_frame_t f_12d_off = { .id = PSA_CAN_ID_BSI_CLIM_12D, .dlc = 8, .data = { 0, 0, 0, 0, 0, 0, 0x00, 0 } };
+
+    can_router_process_can(&f_ign_on);
+    can_router_process_can(&f_rpm_1500);
+    (void)read_uart_output(rx_buf, sizeof(rx_buf));
+
+    // 1. Manual rear defrost (0x227 LED=1 + 0x24C=1 + 0x12D=1) for 35 ticks -> NO 0xEA DPF alert
+    can_router_process_can(&f_227_on);
+    can_router_process_can(&f_12d_on);
+    for (int t = 0; t < 35; t++) {
+        can_router_process_can(&f_24c_on);
+        can_router_periodic_100ms();
+    }
+    rx_len = read_uart_output(rx_buf, sizeof(rx_buf));
+    for (size_t i = 0; i + 6 <= rx_len; i++) {
+        if (rx_buf[i] == 0x5A && rx_buf[i + 1] == 0xA5 && rx_buf[i + 3] == HIWORLD_CMD_EXTENDED_ALERT) {
+            TEST_FAIL_MESSAGE("Manual rear defrost must not emit Cmd 0xEA DPF alert");
+        }
+    }
+
+    // 2. DPF regen condition (0x227 LED=0, 0x24C=1, 0x12D=1, rpm=1500):
+    //    29 ticks -> NO 0xEA; 30th tick -> emits 0x7F01 toast (D2=0xC0) + journal summary
+    can_router_process_can(&f_227_off);
+    for (int t = 0; t < 29; t++) {
+        can_router_process_can(&f_24c_on);
+        can_router_periodic_100ms();
+    }
+    rx_len = read_uart_output(rx_buf, sizeof(rx_buf));
+    for (size_t i = 0; i + 6 <= rx_len; i++) {
+        if (rx_buf[i] == 0x5A && rx_buf[i + 1] == 0xA5 && rx_buf[i + 3] == HIWORLD_CMD_EXTENDED_ALERT) {
+            TEST_FAIL_MESSAGE("DPF alert must not trigger before 3.0s debounce");
+        }
+    }
+
+    // 30th tick triggers DPF active
+    can_router_process_can(&f_24c_on);
+    can_router_periodic_100ms();
+    rx_len = read_uart_output(rx_buf, sizeof(rx_buf));
+    bool found_7f01_toast = false;
+    bool found_7f01_summary = false;
+    for (size_t i = 0; i + 10 <= rx_len; i++) {
+        if (rx_buf[i] == 0x5A && rx_buf[i + 1] == 0xA5 && rx_buf[i + 3] == HIWORLD_CMD_EXTENDED_ALERT) {
+            if (rx_buf[i + 2] == 0x05 && rx_buf[i + 4] == 0x7F && rx_buf[i + 5] == 0x01 && rx_buf[i + 6] == 0xC0) {
+                found_7f01_toast = true;
+            } else if (rx_buf[i + 2] == 0x09 && i + 14 <= rx_len &&
+                       rx_buf[i + 7] == 0x01 && rx_buf[i + 8] == 0x7F && rx_buf[i + 9] == 0x01 && rx_buf[i + 10] == 0xC0) {
+                found_7f01_summary = true;
+            }
+        }
+    }
+    TEST_ASSERT_TRUE(found_7f01_toast);
+    TEST_ASSERT_TRUE(found_7f01_summary);
+
+    // 3. Downlink Cmd 0x2F query returns 0xEA journal summary containing 0x7F01
+    const uint8_t query_2f[] = { 0x5A, 0xA5, 0x01, 0x2F, 0x00, 0x2F };
+    for (size_t i = 0; i < sizeof(query_2f); i++) {
+        can_router_process_uart_byte(query_2f[i]);
+    }
+    rx_len = read_uart_output(rx_buf, sizeof(rx_buf));
+    bool found_2f_7f01 = false;
+    for (size_t i = 0; i + 14 <= rx_len; i++) {
+        if (rx_buf[i] == 0x5A && rx_buf[i + 1] == 0xA5 && rx_buf[i + 2] == 0x09 &&
+            rx_buf[i + 3] == HIWORLD_CMD_EXTENDED_ALERT && rx_buf[i + 7] == 0x01 &&
+            rx_buf[i + 8] == 0x7F && rx_buf[i + 9] == 0x01 && rx_buf[i + 10] == 0xC0) {
+            found_2f_7f01 = true;
+        }
+    }
+    TEST_ASSERT_TRUE(found_2f_7f01);
+
+    // 4. Maintain regen for 600 ticks (60 s), draining PTY periodically
+    for (int t = 0; t < 600; t++) {
+        if ((t % 10) == 0) {
+            can_router_process_can(&f_24c_on);
+        }
+        can_router_periodic_100ms();
+        if ((t % 50) == 49) {
+            (void)read_uart_output(rx_buf, sizeof(rx_buf));
+        }
+    }
+    (void)read_uart_output(rx_buf, sizeof(rx_buf));
+
+    // 5. End regen (mirrors + relay OFF) for 30 ticks with ignition ON ->
+    //    dismiss 0x7F01 (D2=0x40), completion toast 0x7F02 (D2=0xC0), and empty journal clearance (Len=0x04)
+    can_router_process_can(&f_12d_off);
+    for (int t = 0; t < 30; t++) {
+        can_router_process_can(&f_24c_off);
+        can_router_periodic_100ms();
+    }
+    rx_len = read_uart_output(rx_buf, sizeof(rx_buf));
+    bool found_7f01_dismiss = false;
+    bool found_7f02_done = false;
+    bool found_empty_journal = false;
+    for (size_t i = 0; i + 9 <= rx_len; i++) {
+        if (rx_buf[i] == 0x5A && rx_buf[i + 1] == 0xA5 && rx_buf[i + 3] == HIWORLD_CMD_EXTENDED_ALERT) {
+            if (rx_buf[i + 2] == 0x05 && i + 10 <= rx_len &&
+                rx_buf[i + 4] == 0x7F && rx_buf[i + 5] == 0x01 && rx_buf[i + 6] == 0x40) {
+                found_7f01_dismiss = true;
+            } else if (rx_buf[i + 2] == 0x05 && i + 10 <= rx_len &&
+                       rx_buf[i + 4] == 0x7F && rx_buf[i + 5] == 0x02 && rx_buf[i + 6] == 0xC0) {
+                found_7f02_done = true;
+            } else if (rx_buf[i + 2] == 0x04 && rx_buf[i + 7] == 0x00) {
+                found_empty_journal = true;
+            }
+        }
+    }
+    TEST_ASSERT_TRUE(found_7f01_dismiss);
+    TEST_ASSERT_TRUE(found_7f02_done);
+    TEST_ASSERT_TRUE(found_empty_journal);
 }
 
 

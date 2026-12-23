@@ -787,7 +787,9 @@ static void hiworld_send_alert_single(const vehicle_alert_item_t *alert) {
     uint8_t ext_payload[5];
     ext_payload[0] = (uint8_t)(alert->can_alarm_id >> 8);
     ext_payload[1] = (uint8_t)(alert->can_alarm_id & 0xFF);
-    ext_payload[2] = alert->is_active ? (uint8_t)(0xC0 | ((alert->severity & 0x03) << 4) | (alert->chime_id & 0x0F)) : 0x00;
+    ext_payload[2] = alert->is_active
+        ? (uint8_t)(0xC0 | ((alert->severity & 0x03) << 4) | (alert->chime_id & 0x0F))
+        : (alert->display_req ? 0x40 : 0x00);
     ext_payload[3] = alert->door_mask;
     ext_payload[4] = alert->param_detail;
 

@@ -252,6 +252,144 @@ static void psa_decode_ignition_reverse_0x036(const can_frame_t *frame, vehicle_
 
 static psa_journal_iso_tp_t s_journal_ctx;
 
+#define PSA_DPF_DEBOUNCE_TICKS     30U  /* 30 x 100ms = 3.0 s continuous debounce */
+#define PSA_DPF_MIN_COMPLETE_TICKS 600U /* 600 x 100ms = 60.0 s minimum regen for completion toast */
+
+static bool     s_dpf_regen_active = false;
+static uint8_t  s_dpf_true_ticks   = 0;
+static uint8_t  s_dpf_false_ticks  = 0;
+static uint16_t s_dpf_active_ticks = 0;
+
+static void psa_dpf_reset(void) {
+    s_dpf_regen_active = false;
+    s_dpf_true_ticks   = 0;
+    s_dpf_false_ticks  = 0;
+    s_dpf_active_ticks = 0;
+}
+
+bool psa_dpf_is_active(void) {
+    return s_dpf_regen_active;
+}
+
+static void psa_dpf_sync_journal(vehicle_state_t *state) {
+    if (!state) return;
+
+    uint8_t idx = CANBOX_MAX_ACTIVE_ALERTS;
+    for (uint8_t i = 0; i < state->alerts.active_count && i < CANBOX_MAX_ACTIVE_ALERTS; i++) {
+        if (state->alerts.active_items[i].can_alarm_id == PSA_SYNTH_ALERT_DPF_ACTIVE) {
+            idx = i;
+            break;
+        }
+    }
+
+    if (s_dpf_regen_active) {
+        if (idx == CANBOX_MAX_ACTIVE_ALERTS && state->alerts.active_count < CANBOX_MAX_ACTIVE_ALERTS) {
+            vehicle_alert_item_t *slot = &state->alerts.active_items[state->alerts.active_count++];
+            memset(slot, 0, sizeof(*slot));
+            slot->can_alarm_id = PSA_SYNTH_ALERT_DPF_ACTIVE;
+            slot->severity     = 0; /* INFO */
+            slot->is_active    = true;
+            slot->display_req  = true;
+        }
+    } else if (idx < state->alerts.active_count) {
+        for (uint8_t i = idx; (uint8_t)(i + 1) < state->alerts.active_count; i++) {
+            state->alerts.active_items[i] = state->alerts.active_items[i + 1];
+        }
+        state->alerts.active_count--;
+        memset(&state->alerts.active_items[state->alerts.active_count], 0, sizeof(vehicle_alert_item_t));
+    }
+}
+
+void psa_dpf_periodic_100ms(vehicle_state_t *state) {
+    if (!state) return;
+
+    if (!state->ignition_on) {
+        bool was_active = s_dpf_regen_active;
+        psa_dpf_reset();
+        if (was_active) {
+            psa_dpf_sync_journal(state);
+            state->dirty.alert_journal = true;
+
+            vehicle_alert_item_t dismiss;
+            memset(&dismiss, 0, sizeof(dismiss));
+            dismiss.can_alarm_id = PSA_SYNTH_ALERT_DPF_ACTIVE;
+            dismiss.is_active    = false;
+            dismiss.display_req  = true; /* D2 = 0x40 */
+            hu_protocol_send_alert_single(&dismiss);
+        }
+        return;
+    }
+
+    bool have_227 = false;
+    bool led_227 = false;
+    bool mirror_24c = false;
+    bool mirror_28c = false;
+    bool relay_12d = false;
+    psa_hvac_get_dpf_signals(&have_227, &led_227, &mirror_24c, &mirror_28c, &relay_12d);
+
+    bool raw_cond = have_227 && !led_227 && (mirror_24c || mirror_28c || relay_12d) &&
+                    state->ignition_on && (state->rpm > 400);
+
+    if (!s_dpf_regen_active) {
+        s_dpf_false_ticks = 0;
+        if (raw_cond) {
+            if (++s_dpf_true_ticks >= PSA_DPF_DEBOUNCE_TICKS) {
+                s_dpf_regen_active = true;
+                s_dpf_true_ticks   = 0;
+                s_dpf_active_ticks = 0;
+
+                psa_dpf_sync_journal(state);
+                state->dirty.alert_journal = true;
+
+                vehicle_alert_item_t active_toast;
+                memset(&active_toast, 0, sizeof(active_toast));
+                active_toast.can_alarm_id = PSA_SYNTH_ALERT_DPF_ACTIVE;
+                active_toast.severity     = 0; /* INFO -> D2 = 0xC0 */
+                active_toast.is_active    = true;
+                active_toast.display_req  = true;
+                hu_protocol_send_alert_single(&active_toast);
+            }
+        } else {
+            s_dpf_true_ticks = 0;
+        }
+    } else {
+        if (s_dpf_active_ticks < 0xFFFFU) {
+            s_dpf_active_ticks++;
+        }
+        s_dpf_true_ticks = 0;
+        if (!raw_cond) {
+            if (++s_dpf_false_ticks >= PSA_DPF_DEBOUNCE_TICKS) {
+                uint16_t duration_ticks = s_dpf_active_ticks;
+                s_dpf_regen_active = false;
+                s_dpf_false_ticks  = 0;
+                s_dpf_active_ticks = 0;
+
+                psa_dpf_sync_journal(state);
+                state->dirty.alert_journal = true;
+
+                vehicle_alert_item_t dismiss;
+                memset(&dismiss, 0, sizeof(dismiss));
+                dismiss.can_alarm_id = PSA_SYNTH_ALERT_DPF_ACTIVE;
+                dismiss.is_active    = false;
+                dismiss.display_req  = true; /* D2 = 0x40 */
+                hu_protocol_send_alert_single(&dismiss);
+
+                if (state->ignition_on && duration_ticks >= PSA_DPF_MIN_COMPLETE_TICKS) {
+                    vehicle_alert_item_t done_toast;
+                    memset(&done_toast, 0, sizeof(done_toast));
+                    done_toast.can_alarm_id = PSA_SYNTH_ALERT_DPF_DONE;
+                    done_toast.severity     = 0; /* INFO -> D2 = 0xC0 */
+                    done_toast.is_active    = true;
+                    done_toast.display_req  = true;
+                    hu_protocol_send_alert_single(&done_toast);
+                }
+            }
+        } else {
+            s_dpf_false_ticks = 0;
+        }
+    }
+}
+
 static void psa_decode_alert_message_0x1a1_profile(const can_frame_t *frame, vehicle_state_t *state) {
     if (!frame || !state) return;
     psa_decode_alert_message_0x1a1(frame->data, frame->dlc, &state->alerts.realtime_alert);
@@ -280,6 +418,7 @@ static void psa_decode_alert_journal_0x120_profile(const can_frame_t *frame, veh
     if (psa_process_journal_0x120(&s_journal_ctx, frame->data, frame->dlc, items, &count)) {
         memcpy(state->alerts.active_items, items, sizeof(items));
         state->alerts.active_count = count;
+        psa_dpf_sync_journal(state);
         state->dirty.alert_journal = true;
     }
 }
@@ -351,6 +490,8 @@ static const profile_can_rule_t s_psa_rules[] = {
     { PSA_CAN_ID_TRIP_INSTANT,       psa_trip_decode_frame },
     { PSA_CAN_ID_ETAT_TUNER,         psa_rd4_decode_frame },
     { PSA_CAN_ID_SWITCH_LEDS_227,    psa_hvac_decode_frame },
+    { PSA_CAN_ID_DOOR_ECU_L_24C,     psa_hvac_decode_frame },
+    { PSA_CAN_ID_DOOR_ECU_R_28C,     psa_hvac_decode_frame },
     { PSA_CAN_ID_INFO_TUNER,         psa_rd4_decode_frame },
     { PSA_CAN_ID_TRIP2_ODB,          psa_trip_decode_frame },
     { PSA_CAN_ID_TRIP1_ODB,          psa_trip_decode_frame },
@@ -386,6 +527,7 @@ static void psa_on_bus_sleep(void) {
     s_rd4_seen_idle    = false;
     s_rd4_manual_acc   = false;
     psa_hvac_init();
+    psa_dpf_reset();
     psa_rd4_reset_isotp();
     psa_source_arbiter_abort_on_rd4_disconnect();
 }
@@ -400,6 +542,7 @@ static void psa_init(void) {
     s_rd4_seen_idle    = false;
     s_rd4_manual_acc   = false;
     psa_hvac_init();
+    psa_dpf_reset();
     psa_stalk_init(NULL);
     psa_console_init(NULL);
     psa_journal_iso_tp_init(&s_journal_ctx);

@@ -131,6 +131,7 @@ Transmitted for real-time driver notifications, toast popups, alert dismissals, 
 - **Bit 6 (`0x40`) — INFO / Display Confirmation Flag:**
   - Mandatory requirement in `PsaExtendedAlertManager` (`mInfo = (D2 & 0x40) != 0`). If Bit 6 is 0, the Head Unit ignores the popup.
   - Active single alerts set both Bit 7 and Bit 6: `0xC0 | ((severity & 0x03) << 4) | (chime_id & 0x0F)`.
+  - Synthetic info-toast dismissals (`is_active = false`, `display_req = true`) set Bit 6 only: `D2 = 0x40` (while legacy `0x1A1` clearances with `display_req = false` transmit `D2 = 0x00`).
 - **Bits 5..4 (`0x30`) — SEVERITY / Pictogram Level (`Alarm_Index_Pictogram_Tab`):**
   - `00` (`0x00`): **INFO** (Informational notifications, reminders, cockpit CHECK steps).
   - `01` (`0x10`): **SERVICE** (Minor/major vehicle faults with dashboard SERVICE LED).
@@ -187,6 +188,27 @@ When the user opens the **Diagnostic information** screen (`DignosticFrgment.onR
 
 - **Immediate Response:** `canbox-core` immediately transmits the cached **Multi-Alert Summary Table Frame** (`Cmd 0xEA`, Len `4 + 5*N`) or the **Empty Clearance Frame** (`5A A5 04 EA 00 00 00 00 ED`).
 - **CAN Query Uplink:** Concurrently, `canbox-core` sends diagnostic query frame `0x39B` (DLC 8, `{0x01, 0x01, ...}`) to the BSI to trigger a fresh CAN `0x120` journal broadcast.
+
+---
+
+### 3.8 Synthetic Alerts: Automatic DPF (FAP) Active Regeneration (`0x7F01`, `0x7F02`)
+On Peugeot 407 2.0 HDi (RHR), during an active DPF (FAP) regeneration the BSI energizes the heated door mirrors and rear window heater as an electrical load **without** lighting the console rear-defrost button LED. `canbox-core` detects this signature and exposes it over `Cmd 0xEA` using reserved 15-bit synthetic alert IDs:
+
+| Synthetic CAN Alert ID | Constant | Event | Single `Cmd 0xEA` `D2` | Persistent Journal (`0xEA` Summary) |
+|:---:|:---|:---|:---:|:---|
+| `0x7F01` | `PSA_SYNTH_ALERT_DPF_ACTIVE` | DPF regeneration active (start / dismiss) | `0xC0` (active) / `0x40` (dismiss) | Appended while active (alongside real `0x120` BSI faults); responds to `Cmd 0x2F` |
+| `0x7F02` | `PSA_SYNTH_ALERT_DPF_DONE` | DPF regeneration completed ($\ge 60\text{ s}$ with ignition ON) | `0xC0` (completion toast) | Not persisted in journal |
+
+- **Real-Car CAN Signals:**
+  - `0x24C` (DLC 5, 100 ms, Left Door ECU): `B4[5]` (`0x20`) = heated mirror active (`04 00 00 00 20`).
+  - `0x28C` (DLC 5, 100 ms, Right Door ECU): `B4[5]` (`0x20`) = heated mirror active (`04 00 00 00 20`).
+  - `0x12D` (DLC 8, 500 ms, BSI Climate/Load): `B6[6]` (`0x40`) = rear defrost load relay active.
+  - `0x227` (DLC 4, 500 ms, Switch Bank LEDs): `B1[2]` (`0x04`) = user-requested console rear defrost LED (authoritative for `climate->rear_defrost`; `0x24C`/`0x28C` and DPF load never set `climate->rear_defrost` when `0x227` is present).
+- **100 ms State Machine & Debounce:**
+  - Raw condition: `have_227 && !led_227 && (mirror_24c || mirror_28c || relay_12d) && state->ignition_on && (state->rpm > 400)`.
+  - Entry debounce: 30 continuous ticks (3.0 s) &rarr; `dpf_regen_active = true`, emits single `0xEA` (`0x7F01`, `D2 = 0xC0`) and appends `0x7F01` to the `0xEA` journal summary.
+  - Exit debounce: 30 continuous false ticks (3.0 s) &rarr; `dpf_regen_active = false`, removes `0x7F01` from the journal, emits dismiss `0xEA` (`0x7F01`, `D2 = 0x40`), and if `state->ignition_on` and active duration $\ge 600$ ticks (60.0 s), emits completion toast `0xEA` (`0x7F02`, `D2 = 0xC0`).
+  - Reset on `psa_init()`, `psa_on_bus_sleep()`, or `ignition_on == false` (clearing `0x7F01` without emitting `0x7F02`).
 
 ---
 

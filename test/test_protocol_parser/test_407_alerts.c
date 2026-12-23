@@ -739,3 +739,164 @@ void test_can_id_filter_enforcement(void) {
     TEST_ASSERT_FALSE(can_router_is_id_allowed(0x5C0));
 }
 
+/* --------------------------------------------------------------------------
+ * Automatic DPF (FAP) Active Regeneration Detection Tests (0x7F01 / 0x7F02)
+ * -------------------------------------------------------------------------- */
+static void feed_dpf_env(bool ign_on, uint16_t rpm, bool led_227, bool mirror_l, bool mirror_r, bool relay_12d) {
+    can_frame_t f_0f6 = {
+        .id = PSA_CAN_ID_BSI_SLOW_DATA,
+        .dlc = 8,
+        .data = { ign_on ? 0x08 : 0x00, 0x78, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0x00 }
+    };
+    uint16_t raw_rpm = (uint16_t)(rpm * 8U);
+    can_frame_t f_0b6 = {
+        .id = PSA_CAN_ID_FAST_DYNAMIC,
+        .dlc = 8,
+        .data = { (uint8_t)(raw_rpm >> 8), (uint8_t)(raw_rpm & 0xFF), 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 }
+    };
+    can_frame_t f_227 = {
+        .id = PSA_CAN_ID_SWITCH_LEDS_227,
+        .dlc = 4,
+        .data = { 0x00, led_227 ? 0x04 : 0x00, 0x00, 0x00 }
+    };
+    can_frame_t f_24c = {
+        .id = PSA_CAN_ID_DOOR_ECU_L_24C,
+        .dlc = 5,
+        .data = { 0x04, 0x00, 0x00, 0x00, mirror_l ? 0x20 : 0x00 }
+    };
+    can_frame_t f_28c = {
+        .id = PSA_CAN_ID_DOOR_ECU_R_28C,
+        .dlc = 5,
+        .data = { 0x04, 0x00, 0x00, 0x00, mirror_r ? 0x20 : 0x00 }
+    };
+    can_frame_t f_12d = {
+        .id = PSA_CAN_ID_BSI_CLIM_12D,
+        .dlc = 8,
+        .data = { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, relay_12d ? 0x40 : 0x00, 0x00 }
+    };
+    can_router_process_can(&f_0f6);
+    can_router_process_can(&f_0b6);
+    can_router_process_can(&f_227);
+    can_router_process_can(&f_24c);
+    can_router_process_can(&f_28c);
+    can_router_process_can(&f_12d);
+}
+
+void test_peugeot_407_dpf_manual_defrost_no_alert(void) {
+    can_router_init();
+    hu_protocol_set_active(HU_PROTOCOL_HIWORLD);
+
+    /* User pressed rear defrost button: 0x227 LED=1 + mirrors/relay=1 -> NOT DPF regen */
+    for (int t = 0; t < 40; t++) {
+        feed_dpf_env(true, 1500, true, true, true, true);
+        can_router_periodic_100ms();
+    }
+
+    const vehicle_state_t *st = can_router_get_state();
+    TEST_ASSERT_TRUE(st->climate.rear_defrost);
+    TEST_ASSERT_FALSE(psa_dpf_is_active());
+    TEST_ASSERT_EQUAL_UINT8(0, st->alerts.active_count);
+}
+
+void test_peugeot_407_dpf_debounce_trigger_and_journal_merge(void) {
+    can_router_init();
+    hu_protocol_set_active(HU_PROTOCOL_HIWORLD);
+
+    /* 29 ticks (2.9 s) with 0x227 LED=0 and heated mirror 0x24C=1 -> still NOT active */
+    for (int t = 0; t < 29; t++) {
+        feed_dpf_env(true, 1500, false, true, false, true);
+        can_router_periodic_100ms();
+    }
+    const vehicle_state_t *st = can_router_get_state();
+    TEST_ASSERT_FALSE(st->climate.rear_defrost); /* 0x24C / 0x12D must NOT set rear_defrost when 0x227 is present */
+    TEST_ASSERT_FALSE(psa_dpf_is_active());
+    TEST_ASSERT_EQUAL_UINT8(0, st->alerts.active_count);
+
+    /* 30th tick (3.0 s) -> DPF regen activates and appends 0x7F01 to journal */
+    feed_dpf_env(true, 1500, false, true, false, true);
+    can_router_periodic_100ms();
+    TEST_ASSERT_TRUE(psa_dpf_is_active());
+    TEST_ASSERT_EQUAL_UINT8(1, st->alerts.active_count);
+    TEST_ASSERT_EQUAL_HEX16(PSA_SYNTH_ALERT_DPF_ACTIVE, st->alerts.active_items[0].can_alarm_id);
+    TEST_ASSERT_TRUE(st->alerts.active_items[0].is_active);
+    TEST_ASSERT_TRUE(st->alerts.active_items[0].display_req);
+    TEST_ASSERT_EQUAL_UINT8(0, st->alerts.active_items[0].severity);
+
+    /* Real 0x120 BSI journal with ABS fault (0x006A) arrives -> must preserve BOTH 0x006A and 0x7F01 */
+    can_frame_t f_b1 = { .id = PSA_CAN_ID_ALERT_JOURNAL, .dlc = 8, .data = { 0x7C, 0x00, 0x00, 0x00, 0x20, 0x00, 0x00, 0x00 } };
+    can_frame_t f_b2 = { .id = PSA_CAN_ID_ALERT_JOURNAL, .dlc = 8, .data = { 0xBC, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 } };
+    can_frame_t f_b3 = { .id = PSA_CAN_ID_ALERT_JOURNAL, .dlc = 8, .data = { 0xFC, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 } };
+    can_router_process_can(&f_b1);
+    can_router_process_can(&f_b2);
+    can_router_process_can(&f_b3);
+
+    TEST_ASSERT_EQUAL_UINT8(2, st->alerts.active_count);
+    TEST_ASSERT_EQUAL_HEX16(0x006A, st->alerts.active_items[0].can_alarm_id);
+    TEST_ASSERT_EQUAL_HEX16(PSA_SYNTH_ALERT_DPF_ACTIVE, st->alerts.active_items[1].can_alarm_id);
+}
+
+void test_peugeot_407_dpf_engine_off_and_ignition_off_reset(void) {
+    can_router_init();
+    hu_protocol_set_active(HU_PROTOCOL_HIWORLD);
+
+    /* Engine OFF (rpm = 0) -> never triggers DPF alert */
+    for (int t = 0; t < 40; t++) {
+        feed_dpf_env(true, 0, false, true, true, true);
+        can_router_periodic_100ms();
+    }
+    TEST_ASSERT_FALSE(psa_dpf_is_active());
+    TEST_ASSERT_EQUAL_UINT8(0, can_router_get_state()->alerts.active_count);
+
+    /* Activate DPF regen */
+    for (int t = 0; t < 30; t++) {
+        feed_dpf_env(true, 1500, false, false, true, false);
+        can_router_periodic_100ms();
+    }
+    TEST_ASSERT_TRUE(psa_dpf_is_active());
+    TEST_ASSERT_EQUAL_UINT8(1, can_router_get_state()->alerts.active_count);
+
+    /* Ignition OFF immediately resets DPF state and clears 0x7F01 from journal */
+    feed_dpf_env(false, 0, false, false, false, false);
+    can_router_periodic_100ms();
+    TEST_ASSERT_FALSE(psa_dpf_is_active());
+    TEST_ASSERT_EQUAL_UINT8(0, can_router_get_state()->alerts.active_count);
+}
+
+void test_peugeot_407_dpf_0xea_d2_encoding_and_completion(void) {
+    uint8_t out[16];
+    vehicle_alert_item_t item;
+
+    /* Active 0x7F01 -> D2 = 0xC0 */
+    memset(&item, 0, sizeof(item));
+    item.can_alarm_id = PSA_SYNTH_ALERT_DPF_ACTIVE;
+    item.severity = 0;
+    item.is_active = true;
+    item.display_req = true;
+    TEST_ASSERT_EQUAL_size_t(10, build_hiworld_alert_single(&item, out, sizeof(out)));
+    TEST_ASSERT_EQUAL_HEX8(0x7F, out[4]);
+    TEST_ASSERT_EQUAL_HEX8(0x01, out[5]);
+    TEST_ASSERT_EQUAL_HEX8(0xC0, out[6]);
+
+    /* Dismiss 0x7F01 (is_active=false, display_req=true) -> D2 = 0x40 */
+    item.is_active = false;
+    item.display_req = true;
+    TEST_ASSERT_EQUAL_size_t(10, build_hiworld_alert_single(&item, out, sizeof(out)));
+    TEST_ASSERT_EQUAL_HEX8(0x7F, out[4]);
+    TEST_ASSERT_EQUAL_HEX8(0x01, out[5]);
+    TEST_ASSERT_EQUAL_HEX8(0x40, out[6]);
+
+    /* Legacy dismiss (is_active=false, display_req=false) -> D2 = 0x00 */
+    item.display_req = false;
+    TEST_ASSERT_EQUAL_size_t(10, build_hiworld_alert_single(&item, out, sizeof(out)));
+    TEST_ASSERT_EQUAL_HEX8(0x00, out[6]);
+
+    /* Completion 0x7F02 -> D2 = 0xC0 */
+    item.can_alarm_id = PSA_SYNTH_ALERT_DPF_DONE;
+    item.is_active = true;
+    item.display_req = true;
+    TEST_ASSERT_EQUAL_size_t(10, build_hiworld_alert_single(&item, out, sizeof(out)));
+    TEST_ASSERT_EQUAL_HEX8(0x7F, out[4]);
+    TEST_ASSERT_EQUAL_HEX8(0x02, out[5]);
+    TEST_ASSERT_EQUAL_HEX8(0xC0, out[6]);
+}
+

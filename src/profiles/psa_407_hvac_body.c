@@ -316,9 +316,25 @@ static const uint8_t psa_wind_to_hiworld[16] = {
 };
 
 static bool s_have_rear_defrost_227 = false;
+static bool s_led_227               = false;
+static bool s_relay_12d             = false;
+static bool s_mirror_24c            = false;
+static bool s_mirror_28c            = false;
 
 void psa_hvac_init(void) {
     s_have_rear_defrost_227 = false;
+    s_led_227               = false;
+    s_relay_12d             = false;
+    s_mirror_24c            = false;
+    s_mirror_28c            = false;
+}
+
+void psa_hvac_get_dpf_signals(bool *have_227, bool *led_227, bool *mirror_24c, bool *mirror_28c, bool *relay_12d) {
+    if (have_227)   *have_227   = s_have_rear_defrost_227;
+    if (led_227)    *led_227    = s_led_227;
+    if (mirror_24c) *mirror_24c = s_mirror_24c;
+    if (mirror_28c) *mirror_28c = s_mirror_28c;
+    if (relay_12d)  *relay_12d  = s_relay_12d;
 }
 
 void psa_hvac_process_can_0x1d0(vehicle_climate_t *climate, const uint8_t *data, uint8_t dlc) {
@@ -426,11 +442,23 @@ void psa_hvac_decode_frame(const can_frame_t *frame, vehicle_state_t *state) {
     } else if (frame->id == PSA_CAN_ID_SWITCH_LEDS_227) {
         if (frame->dlc >= 2) {
             s_have_rear_defrost_227 = true;
+            s_led_227 = (frame->data[1] & 0x04) != 0;
             psa_hvac_process_can_0x227(&state->climate, frame->data, frame->dlc);
         }
     } else if (frame->id == PSA_CAN_ID_BSI_CLIM_12D) {
-        if (!s_have_rear_defrost_227) {
-            psa_hvac_process_can_0x12d(&state->climate, frame->data, frame->dlc);
+        if (frame->dlc >= 7) {
+            s_relay_12d = (frame->data[6] & 0x40) != 0;
+            if (!s_have_rear_defrost_227) {
+                psa_hvac_process_can_0x12d(&state->climate, frame->data, frame->dlc);
+            }
+        }
+    } else if (frame->id == PSA_CAN_ID_DOOR_ECU_L_24C) {
+        if (frame->dlc >= 5) {
+            s_mirror_24c = (frame->data[4] & 0x20) != 0;
+        }
+    } else if (frame->id == PSA_CAN_ID_DOOR_ECU_R_28C) {
+        if (frame->dlc >= 5) {
+            s_mirror_28c = (frame->data[4] & 0x20) != 0;
         }
     }
 }

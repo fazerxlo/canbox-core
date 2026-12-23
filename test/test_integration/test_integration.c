@@ -90,6 +90,7 @@ void test_integration_hiworld_cmd_0x6a_query_handler(void);
 void test_integration_hiworld_injection_gate(void);
 void test_integration_hiworld_downlink_trip_reset_20_frame_burst(void);
 void test_integration_hiworld_peak_telemetry_1hz_rate_limit_and_ign_reset(void);
+void test_integration_hiworld_dpf_regen_toast_journal_and_completion(void);
 
 // 3. Bagoo Protocol Integration Tests (test_integration_bagoo.c)
 void test_integration_bagoo_steering_wheel_volume_up_pipeline(void);
@@ -155,6 +156,7 @@ int main(void) {
     RUN_TEST(test_integration_hiworld_injection_gate);
     RUN_TEST(test_integration_hiworld_downlink_trip_reset_20_frame_burst);
     RUN_TEST(test_integration_hiworld_peak_telemetry_1hz_rate_limit_and_ign_reset);
+    RUN_TEST(test_integration_hiworld_dpf_regen_toast_journal_and_completion);
 
     // 3. Bagoo Protocol Integration Tests
     RUN_TEST(test_integration_bagoo_steering_wheel_volume_up_pipeline);

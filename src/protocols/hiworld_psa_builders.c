@@ -653,7 +653,9 @@ size_t build_hiworld_alert_single(const vehicle_alert_item_t *alert, uint8_t *ou
     out[3] = HIWORLD_CMD_EXTENDED_ALERT; /* 0xEA */
     out[4] = (uint8_t)(alert->can_alarm_id >> 8);
     out[5] = (uint8_t)(alert->can_alarm_id & 0xFF);
-    out[6] = alert->is_active ? (uint8_t)(0xC0 | ((alert->severity & 0x03) << 4) | (alert->chime_id & 0x0F)) : 0x00;
+    out[6] = alert->is_active
+        ? (uint8_t)(0xC0 | ((alert->severity & 0x03) << 4) | (alert->chime_id & 0x0F))
+        : (alert->display_req ? 0x40 : 0x00);
     out[7] = alert->door_mask;
     out[8] = alert->param_detail;
     

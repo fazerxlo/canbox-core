@@ -133,6 +133,72 @@ void can_router_init(void) {
     can_router_rebuild_filter();
 }
 
+static void can_router_flush_alert_journal(void) {
+    if (!s_current_state.dirty.alert_journal) {
+        return;
+    }
+    s_current_state.dirty.alert_journal = false;
+
+    if (!s_initial_alerts_scanned) {
+        /* Startup / first scan: transmit full summary table once; no popup toasts */
+        s_initial_alerts_scanned = true;
+        s_prev_alert_count = s_current_state.alerts.active_count;
+        memcpy(s_prev_alert_items, s_current_state.alerts.active_items, sizeof(s_prev_alert_items));
+        hu_protocol_send_alerts_summary(s_current_state.alerts.active_items, s_current_state.alerts.active_count);
+        s_bsi_alert_query_pending = false;
+    } else {
+        bool has_new = false;
+        bool has_cleared = false;
+
+        /* Check for newly active alerts (0 -> 1 transition) */
+        for (uint8_t i = 0; i < s_current_state.alerts.active_count; i++) {
+            const vehicle_alert_item_t *item = &s_current_state.alerts.active_items[i];
+            bool found = false;
+            for (uint8_t j = 0; j < s_prev_alert_count; j++) {
+                if (s_prev_alert_items[j].can_alarm_id == item->can_alarm_id) {
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                /* Edge-triggered new alert event (skip synthetic DPF which emits its own toast) */
+                if (item->can_alarm_id != PSA_SYNTH_ALERT_DPF_ACTIVE) {
+                    hu_protocol_send_alert_single(item);
+                }
+                has_new = true;
+            }
+        }
+
+        /* Check for cleared alerts (1 -> 0 transition) */
+        for (uint8_t i = 0; i < s_prev_alert_count; i++) {
+            const vehicle_alert_item_t *item = &s_prev_alert_items[i];
+            bool found = false;
+            for (uint8_t j = 0; j < s_current_state.alerts.active_count; j++) {
+                if (s_current_state.alerts.active_items[j].can_alarm_id == item->can_alarm_id) {
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                has_cleared = true;
+            }
+        }
+
+        bool table_changed = has_new || has_cleared || (s_prev_alert_count != s_current_state.alerts.active_count);
+
+        /* Transmit full summary table ONLY on table change or active query pending */
+        if (table_changed || s_bsi_alert_query_pending) {
+            hu_protocol_send_alerts_summary(s_current_state.alerts.active_items, s_current_state.alerts.active_count);
+            s_bsi_alert_query_pending = false;
+        }
+
+        s_prev_alert_count = s_current_state.alerts.active_count;
+        memcpy(s_prev_alert_items, s_current_state.alerts.active_items, sizeof(s_prev_alert_items));
+    }
+
+    s_last_sent_state.alerts = s_current_state.alerts;
+}
+
 void can_router_process_can(const can_frame_t *frame) {
     if (!frame) return;
 
@@ -387,66 +453,7 @@ void can_router_process_can(const can_frame_t *frame) {
     }
 
     // Handle alert journal updates (edge-triggered single alerts & table synchronization)
-    if (s_current_state.dirty.alert_journal) {
-        s_current_state.dirty.alert_journal = false;
-
-        if (!s_initial_alerts_scanned) {
-            /* Startup / first scan: transmit full 24-byte table once; no popup toasts */
-            s_initial_alerts_scanned = true;
-            s_prev_alert_count = s_current_state.alerts.active_count;
-            memcpy(s_prev_alert_items, s_current_state.alerts.active_items, sizeof(s_prev_alert_items));
-            hu_protocol_send_alerts_summary(s_current_state.alerts.active_items, s_current_state.alerts.active_count);
-            s_bsi_alert_query_pending = false;
-        } else {
-            bool has_new = false;
-            bool has_cleared = false;
-
-            /* Check for newly active alerts (0 -> 1 transition) */
-            for (uint8_t i = 0; i < s_current_state.alerts.active_count; i++) {
-                const vehicle_alert_item_t *item = &s_current_state.alerts.active_items[i];
-                bool found = false;
-                for (uint8_t j = 0; j < s_prev_alert_count; j++) {
-                    if (s_prev_alert_items[j].can_alarm_id == item->can_alarm_id) {
-                        found = true;
-                        break;
-                    }
-                }
-                if (!found) {
-                    /* Edge-triggered new alert event: emit single alert frame (Len = 0x02) */
-                    hu_protocol_send_alert_single(item);
-                    has_new = true;
-                }
-            }
-
-            /* Check for cleared alerts (1 -> 0 transition) */
-            for (uint8_t i = 0; i < s_prev_alert_count; i++) {
-                const vehicle_alert_item_t *item = &s_prev_alert_items[i];
-                bool found = false;
-                for (uint8_t j = 0; j < s_current_state.alerts.active_count; j++) {
-                    if (s_current_state.alerts.active_items[j].can_alarm_id == item->can_alarm_id) {
-                        found = true;
-                        break;
-                    }
-                }
-                if (!found) {
-                    has_cleared = true;
-                }
-            }
-
-            bool table_changed = has_new || has_cleared || (s_prev_alert_count != s_current_state.alerts.active_count);
-
-            /* Transmit full 24-byte table ONLY on table change or active query pending */
-            if (table_changed || s_bsi_alert_query_pending) {
-                hu_protocol_send_alerts_summary(s_current_state.alerts.active_items, s_current_state.alerts.active_count);
-                s_bsi_alert_query_pending = false;
-            }
-
-            s_prev_alert_count = s_current_state.alerts.active_count;
-            memcpy(s_prev_alert_items, s_current_state.alerts.active_items, sizeof(s_prev_alert_items));
-        }
-
-        s_last_sent_state.alerts = s_current_state.alerts;
-    }
+    can_router_flush_alert_journal();
 
     // Immediately push audio settings updates on change
     if (s_current_state.dirty.audio) {
@@ -858,6 +865,15 @@ void can_router_periodic_100ms(void) {
 
     // Periodic PSA car config / virtual MDF tick (100ms)
     psa_car_config_periodic_100ms();
+
+    // Periodic PSA DPF (FAP) active regeneration detector tick (100ms)
+    {
+        const vehicle_profile_t *prof = vehicle_profile_get_active();
+        if (prof && prof->id == VEHICLE_PROFILE_PSA_2004) {
+            psa_dpf_periodic_100ms(&s_current_state);
+            can_router_flush_alert_journal();
+        }
+    }
 
     // Broadcast periodic powertrain & fluid telemetry (Cmd 0x1A/0xEB) at 1 Hz (1000ms) keepalive while ignition is ON
     if (!can_sniffer_is_active() && s_current_state.ignition_on) {
