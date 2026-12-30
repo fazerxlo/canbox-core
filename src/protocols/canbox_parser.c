@@ -1,3 +1,8 @@
+#include "core/canbox_config.h"
+typedef int canbox_unused_tu_t;
+
+#if CANBOX_HAS_PROTO_RAISE || CANBOX_HAS_PROTO_BAGOO || !CANBOX_IS_SINGLE_PROTO
+
 #include "protocols/canbox_parser.h"
 #include <string.h>
 
@@ -156,3 +161,5 @@ void canbox_parser_feed_buffer(canbox_parser_t *parser, const uint8_t *buf, size
         canbox_parser_feed_byte(parser, buf[i]);
     }
 }
+
+#endif /* CANBOX_HAS_PROTO_RAISE || CANBOX_HAS_PROTO_BAGOO || !CANBOX_IS_SINGLE_PROTO */

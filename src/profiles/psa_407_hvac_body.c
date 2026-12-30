@@ -1,3 +1,8 @@
+#include "core/canbox_config.h"
+typedef int canbox_unused_tu_t;
+
+#if CANBOX_HAS_PROFILE_PSA
+
 #include "profiles/peugeot_407.h"
 #include "profiles/psa_source_arbiter.h"
 #include "hal/hal_gpio.h"
@@ -706,3 +711,5 @@ void psa_decode_steering_angle_0x0e6(const uint8_t *data, uint8_t dlc, int16_t *
     *angle_deci_deg = (int16_t)read_be16(&data[0]);
 }
 
+
+#endif /* CANBOX_HAS_PROFILE_PSA */

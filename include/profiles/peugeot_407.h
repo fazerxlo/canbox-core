@@ -330,7 +330,7 @@ void psa_decode_rds_name_0x396(const uint8_t *data, uint8_t dlc, char out_name[9
 
 /* Static ISO-TP Multi-frame Reassembler */
 typedef struct {
-    uint8_t  buffer[192]; /* >= 166 bytes for 0x125 CD-Text (0x70) and 68 bytes for 0x0A4 */
+    uint8_t  buffer[168]; /* >= 166 bytes for 0x125 CD-Text (0x70) and 68 bytes for 0x0A4 */
     uint16_t total_length;
     uint16_t received_length;
     uint8_t  next_sn;

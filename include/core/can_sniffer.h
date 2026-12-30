@@ -5,12 +5,17 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include "hal/hal_can.h"
+#include "core/canbox_config.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
+#if defined(PLATFORM_NUC131)
+#define SNIFFER_MAX_IDS                 48
+#else
 #define SNIFFER_MAX_IDS                 80
+#endif
 #define SNIFFER_EVENT_QUEUE_SIZE        16
 #define SNIFFER_MAX_BATCH_PAYLOAD       52
 #define SNIFFER_MAX_DURATION_S          30

@@ -1,3 +1,8 @@
+#include "core/canbox_config.h"
+typedef int canbox_unused_tu_t;
+
+#if CANBOX_HAS_PROTO_RAISE
+
 #include "protocols/raise_car_mapping.h"
 #include <stddef.h>
 
@@ -49,3 +54,5 @@ bool raise_car_mapping_get_codes(vehicle_profile_id_t profile_id, uint8_t *out_b
     return false;
 }
 
+
+#endif /* CANBOX_HAS_PROTO_RAISE */

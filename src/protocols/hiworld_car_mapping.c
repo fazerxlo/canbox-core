@@ -1,5 +1,41 @@
+#include "core/canbox_config.h"
+typedef int canbox_unused_tu_t;
+
+#if CANBOX_HAS_PROTO_HIWORLD
+
 #include "protocols/hiworld_car_mapping.h"
 #include <stddef.h>
+
+#if (CANBOX_PROFILE) == CANBOX_PROFILE_PSA_407
+
+bool hiworld_car_mapping_get_profile(uint8_t model_id, vehicle_profile_id_t *out_profile_id) {
+    if (!out_profile_id) {
+        return false;
+    }
+    if (model_id >= 1 && model_id <= 40) {
+        *out_profile_id = VEHICLE_PROFILE_PSA_2004;
+        return true;
+    }
+    return false;
+}
+
+bool hiworld_car_mapping_get_model_id(vehicle_profile_id_t profile_id, uint8_t *out_model_id) {
+    if (!out_model_id) {
+        return false;
+    }
+    if (profile_id == VEHICLE_PROFILE_PSA_2004) {
+        *out_model_id = HIWORLD_CAR_MODEL_PEUGEOT_407_06;
+        return true;
+    }
+    return false;
+}
+
+uint32_t hiworld_car_mapping_get_baud_rate(uint8_t model_id) {
+    (void)model_id;
+    return 125000;
+}
+
+#else
 
 static const hiworld_car_entry_t s_hiworld_car_table[] = {
     { HIWORLD_CAR_MODEL_CITROEN_C_QUATRE_08,  VEHICLE_PROFILE_PSA_2004, 125000, "Citroen C-Quatre (2008+)" },
@@ -79,3 +115,6 @@ uint32_t hiworld_car_mapping_get_baud_rate(uint8_t model_id) {
     return 125000;
 }
 
+#endif /* CANBOX_PROFILE == CANBOX_PROFILE_PSA_407 */
+
+#endif /* CANBOX_HAS_PROTO_HIWORLD */

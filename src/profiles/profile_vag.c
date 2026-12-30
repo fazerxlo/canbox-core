@@ -1,3 +1,8 @@
+#include "core/canbox_config.h"
+typedef int canbox_unused_tu_t;
+
+#if CANBOX_HAS_PROFILE_VAG
+
 #include "core/vehicle_profile.h"
 
 static inline uint16_t read_le16(const uint8_t *d) {
@@ -66,3 +71,5 @@ const vehicle_profile_t g_profile_vag = {
     .init         = vag_init
 };
 
+
+#endif /* CANBOX_HAS_PROFILE_VAG */

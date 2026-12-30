@@ -1,3 +1,8 @@
+#include "core/canbox_config.h"
+typedef int canbox_unused_tu_t;
+
+#if CANBOX_HAS_PROTO_RAISE
+
 #include "test_integration_common.h"
 #include "protocols/proto_raise.h"
 #include "protocols/raise_car_mapping.h"
@@ -224,3 +229,5 @@ void test_integration_raise_downlink_trip_reset_pipeline(void) {
     TEST_ASSERT_EQUAL_HEX8(0xFF, sent_frame.data[3]);
 }
 
+
+#endif /* CANBOX_HAS_PROTO_RAISE */

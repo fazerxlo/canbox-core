@@ -1,3 +1,8 @@
+#include "core/canbox_config.h"
+typedef int canbox_unused_tu_t;
+
+#if CANBOX_HAS_PROFILE_PSA
+
 #include "core/vehicle_profile.h"
 #include "core/can_router.h"
 #include "profiles/peugeot_407.h"
@@ -595,3 +600,5 @@ const vehicle_profile_t g_profile_psa = {
     .query_alerts   = psa_query_alerts,
     .set_car_config = psa_set_car_config
 };
+
+#endif /* CANBOX_HAS_PROFILE_PSA */

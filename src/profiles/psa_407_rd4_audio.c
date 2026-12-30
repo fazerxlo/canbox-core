@@ -1,3 +1,8 @@
+#include "core/canbox_config.h"
+typedef int canbox_unused_tu_t;
+
+#if CANBOX_HAS_PROFILE_PSA
+
 #include "profiles/peugeot_407.h"
 #include "profiles/psa_source_arbiter.h"
 #include "core/can_router.h"
@@ -170,8 +175,16 @@ void psa_decode_rds_name_0x396(const uint8_t *data, uint8_t dlc, char out_name[9
     out_name[len] = '\0';
 }
 
-static psa_isotp_rx_ctx_t s_rd4_isotp_ctx;
-static psa_isotp_rx_ctx_t s_rd4_list_isotp_ctx;
+typedef struct {
+    uint8_t  buffer[72]; /* max 0x0A4 payload is 68 bytes */
+    uint16_t total_length;
+    uint16_t received_length;
+    uint8_t  next_sn;
+    bool     active;
+} psa_isotp_0a4_ctx_t;
+
+static psa_isotp_0a4_ctx_t s_rd4_0a4_isotp;
+static psa_isotp_rx_ctx_t  s_rd4_list_isotp_ctx;
 static bool s_have_0x265 = false;
 static bool s_cd_disc_present = true;
 static uint8_t s_transition_mute_counter = 0;
@@ -189,13 +202,13 @@ void psa_rd4_media_init(vehicle_media_t *media, psa_isotp_rx_ctx_t *isotp) {
     if (isotp) {
         memset(isotp, 0, sizeof(*isotp));
     }
-    memset(&s_rd4_isotp_ctx, 0, sizeof(s_rd4_isotp_ctx));
+    memset(&s_rd4_0a4_isotp, 0, sizeof(s_rd4_0a4_isotp));
     memset(&s_rd4_list_isotp_ctx, 0, sizeof(s_rd4_list_isotp_ctx));
 }
 
 void psa_rd4_reset_isotp(void) {
     s_transition_mute_counter = 0;
-    memset(&s_rd4_isotp_ctx, 0, sizeof(s_rd4_isotp_ctx));
+    memset(&s_rd4_0a4_isotp, 0, sizeof(s_rd4_0a4_isotp));
     memset(&s_rd4_list_isotp_ctx, 0, sizeof(s_rd4_list_isotp_ctx));
 }
 
@@ -672,15 +685,21 @@ static psa_rd4_isotp_result_t psa_rd4_parse_0x0a4_payload(vehicle_radio_t *radio
     return PSA_RD4_ISOTP_RADIO_UPDATED;
 }
 
-psa_rd4_isotp_result_t psa_rd4_process_can_0x0a4_media(vehicle_media_t *media, psa_isotp_rx_ctx_t *isotp, const uint8_t *data, uint8_t dlc) {
-    if (!media || !isotp || !data || dlc < 2) return PSA_RD4_ISOTP_NONE;
+static psa_rd4_isotp_result_t psa_rd4_process_0a4_buf(
+    vehicle_media_t *media,
+    uint8_t *buf, size_t buf_cap,
+    uint16_t *total_length, uint16_t *received_length,
+    uint8_t *next_sn, bool *active,
+    const uint8_t *data, uint8_t dlc)
+{
+    if (!media || !buf || !data || dlc < 2) return PSA_RD4_ISOTP_NONE;
 
     uint8_t pci = data[0] & 0xF0;
 
     /* Single Frame (0x0N) */
     if (pci == 0x00) {
         uint8_t len = data[0] & 0x0F;
-        isotp->active = false;
+        *active = false;
         if (len > 0 && len <= (dlc - 1)) {
             return psa_rd4_parse_0x0a4_payload(&media->radio, &media->cd_text, &data[1], len, true);
         }
@@ -690,16 +709,17 @@ psa_rd4_isotp_result_t psa_rd4_process_can_0x0a4_media(vehicle_media_t *media, p
     /* First Frame (0x1N) */
     if (pci == 0x10) {
         uint16_t total_len = (((uint16_t)(data[0] & 0x0F)) << 8) | data[1];
-        if (total_len > sizeof(isotp->buffer)) total_len = sizeof(isotp->buffer);
+        if (total_len > buf_cap) total_len = (uint16_t)buf_cap;
 
         uint8_t chunk_len = (dlc > 2) ? (uint8_t)(dlc - 2) : 0;
+        if (chunk_len > total_len) chunk_len = (uint8_t)total_len;
         if (chunk_len > 0) {
-            memcpy(isotp->buffer, &data[2], chunk_len);
+            memcpy(buf, &data[2], chunk_len);
         }
-        isotp->total_length    = total_len;
-        isotp->received_length = chunk_len;
-        isotp->next_sn         = 1;
-        isotp->active          = true;
+        *total_length    = total_len;
+        *received_length = chunk_len;
+        *next_sn         = 1;
+        *active          = true;
 
         /* Emulate MDF ISO-TP Flow Control (0x09F) when physical MDF is absent and RD4 is present */
         psa_rd4_send_isotp_fc(&media->radio, PSA_CAN_ID_EMF_FC_09F);
@@ -707,31 +727,38 @@ psa_rd4_isotp_result_t psa_rd4_process_can_0x0a4_media(vehicle_media_t *media, p
     }
 
     /* Consecutive Frame (0x2N) */
-    if (pci == 0x20 && isotp->active) {
+    if (pci == 0x20 && *active) {
         uint8_t sn = data[0] & 0x0F;
-        if (sn == (isotp->next_sn & 0x0F)) {
+        if (sn == (*next_sn & 0x0F)) {
             uint8_t chunk_len = (dlc > 1) ? (uint8_t)(dlc - 1) : 0;
-            if (isotp->received_length + chunk_len > isotp->total_length) {
-                chunk_len = (uint8_t)(isotp->total_length - isotp->received_length);
+            if (*received_length + chunk_len > *total_length) {
+                chunk_len = (uint8_t)(*total_length - *received_length);
             }
             if (chunk_len > 0) {
-                memcpy(&isotp->buffer[isotp->received_length], &data[1], chunk_len);
-                isotp->received_length += chunk_len;
+                memcpy(&buf[*received_length], &data[1], chunk_len);
+                *received_length += chunk_len;
             }
-            isotp->next_sn = (isotp->next_sn + 1) & 0x0F;
+            *next_sn = (*next_sn + 1) & 0x0F;
 
             /* Completed reassembly */
-            if (isotp->received_length >= isotp->total_length) {
-                isotp->active = false;
+            if (*received_length >= *total_length) {
+                *active = false;
                 return psa_rd4_parse_0x0a4_payload(&media->radio, &media->cd_text,
-                                                   isotp->buffer, isotp->total_length, false);
+                                                   buf, *total_length, false);
             }
         } else {
             /* Sequence error */
-            isotp->active = false;
+            *active = false;
         }
     }
     return PSA_RD4_ISOTP_NONE;
+}
+
+psa_rd4_isotp_result_t psa_rd4_process_can_0x0a4_media(vehicle_media_t *media, psa_isotp_rx_ctx_t *isotp, const uint8_t *data, uint8_t dlc) {
+    if (!isotp) return PSA_RD4_ISOTP_NONE;
+    return psa_rd4_process_0a4_buf(media, isotp->buffer, sizeof(isotp->buffer),
+                                   &isotp->total_length, &isotp->received_length,
+                                   &isotp->next_sn, &isotp->active, data, dlc);
 }
 
 bool psa_rd4_process_can_0x0a4(vehicle_radio_t *radio, psa_isotp_rx_ctx_t *isotp, const uint8_t *data, uint8_t dlc) {
@@ -929,7 +956,11 @@ void psa_rd4_decode_frame(const can_frame_t *frame, vehicle_state_t *state) {
             state->dirty.radio = true;
             break;
         case PSA_CAN_ID_TEXTE_RADIO: {
-            psa_rd4_isotp_result_t res = psa_rd4_process_can_0x0a4_media(&state->media, &s_rd4_isotp_ctx, frame->data, frame->dlc);
+            psa_rd4_isotp_result_t res = psa_rd4_process_0a4_buf(
+                &state->media, s_rd4_0a4_isotp.buffer, sizeof(s_rd4_0a4_isotp.buffer),
+                &s_rd4_0a4_isotp.total_length, &s_rd4_0a4_isotp.received_length,
+                &s_rd4_0a4_isotp.next_sn, &s_rd4_0a4_isotp.active,
+                frame->data, frame->dlc);
             if (res == PSA_RD4_ISOTP_RADIO_UPDATED) {
                 state->dirty.radio_text = true;
             } else if (res == PSA_RD4_ISOTP_CD_TEXT_UPDATED) {
@@ -980,3 +1011,5 @@ void psa_rd4_decode_frame(const can_frame_t *frame, vehicle_state_t *state) {
     }
 }
 
+
+#endif /* CANBOX_HAS_PROFILE_PSA */

@@ -1,3 +1,8 @@
+#include "core/canbox_config.h"
+typedef int canbox_unused_tu_t;
+
+#if CANBOX_HAS_PROTO_HIWORLD
+
 #include "protocols/hiworld_psa_builders.h"
 #include "proto_hiworld.h"
 #include "core/can_router.h"
@@ -782,3 +787,5 @@ size_t build_hiworld_central_state2(const vehicle_config_t *cfg, const vehicle_s
     return 13;
 }
 
+
+#endif /* CANBOX_HAS_PROTO_HIWORLD */

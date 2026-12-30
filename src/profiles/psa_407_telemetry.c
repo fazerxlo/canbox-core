@@ -1,3 +1,8 @@
+#include "core/canbox_config.h"
+typedef int canbox_unused_tu_t;
+
+#if CANBOX_HAS_PROFILE_PSA
+
 #include "profiles/peugeot_407.h"
 #include "hal/hal_gpio.h"
 #include "hal/hal_system.h"
@@ -465,3 +470,5 @@ void psa_decode_cruise_0x1a8(const uint8_t *data, uint8_t dlc, bool *active, uin
         *partial_odo_m = (odo_raw == 0xFFFFFF) ? 0 : odo_raw;
     }
 }
+
+#endif /* CANBOX_HAS_PROFILE_PSA */

@@ -1,3 +1,8 @@
+#include "core/canbox_config.h"
+typedef int canbox_unused_tu_t;
+
+#if CANBOX_HAS_PROFILE_PSA
+
 #include "profiles/peugeot_407.h"
 #include <string.h>
 
@@ -379,3 +384,5 @@ bool psa_process_journal_0x120(psa_journal_iso_tp_t *ctx, const uint8_t *data, u
     return false;
 }
 
+
+#endif /* CANBOX_HAS_PROFILE_PSA */

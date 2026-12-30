@@ -1,3 +1,8 @@
+#include "core/canbox_config.h"
+typedef int canbox_unused_tu_t;
+
+#if CANBOX_HAS_PROFILE_PSA
+
 #include "profiles/psa_source_arbiter.h"
 #include "profiles/peugeot_407.h"
 #include "core/can_router.h"
@@ -713,3 +718,5 @@ bool psa_source_arbiter_is_target_source_reached(const struct vehicle_radio *rad
     return psa_rd4_is_source(s_arbiter.target_source, (const vehicle_radio_t *)radio);
 }
 
+
+#endif /* CANBOX_HAS_PROFILE_PSA */

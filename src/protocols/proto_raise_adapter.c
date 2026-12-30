@@ -1,3 +1,8 @@
+#include "core/canbox_config.h"
+typedef int canbox_unused_tu_t;
+
+#if CANBOX_HAS_PROTO_RAISE
+
 #include "protocols/hu_protocol.h"
 #include "protocols/hu_protocol_driver.h"
 #include "protocols/raise_car_mapping.h"
@@ -196,3 +201,5 @@ const hu_protocol_driver_t g_hu_protocol_raise = {
     .send_sniffer_packet = NULL,
     .send_heartbeat = raise_send_heartbeat,
 };
+
+#endif /* CANBOX_HAS_PROTO_RAISE */

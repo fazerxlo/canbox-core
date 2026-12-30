@@ -1,3 +1,8 @@
+#include "core/canbox_config.h"
+typedef int canbox_unused_tu_t;
+
+#if CANBOX_HAS_PROFILE_PSA
+
 #include "profiles/peugeot_407.h"
 #include "core/can_router.h"
 #include "hal/hal_can.h"
@@ -623,3 +628,5 @@ void psa_car_config_periodic_100ms(void) {
      * and accept 0x15B EEPROM personalization writes. */
     psa_car_config_send_0x167();
 }
+
+#endif /* CANBOX_HAS_PROFILE_PSA */

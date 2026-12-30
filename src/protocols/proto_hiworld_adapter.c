@@ -1,3 +1,8 @@
+#include "core/canbox_config.h"
+typedef int canbox_unused_tu_t;
+
+#if CANBOX_HAS_PROTO_HIWORLD
+
 #include "protocols/hu_protocol.h"
 #include "protocols/hu_protocol_driver.h"
 #include "protocols/hiworld_connection.h"
@@ -18,9 +23,6 @@
 static hiworld_connection_ctx_t s_hw_conn_ctx;
 static bool s_hiworld_initialized = false;
 static uint8_t s_hiworld_hb_tick = 0;
-
-static vehicle_alert_item_t s_cached_alerts[CANBOX_MAX_ACTIVE_ALERTS];
-static uint8_t  s_cached_alert_count = 0;
 
 static bool s_injection_gate_unlocked = false;
 static uint32_t s_handshake_ms = 0;
@@ -112,14 +114,10 @@ static void handle_hiworld_query(uint8_t target_cmd) {
             break;
         case 0x42: {
             uint8_t payload[24] = {0};
-            uint8_t count = s_cached_alert_count;
-            const vehicle_alert_item_t *alerts = s_cached_alerts;
-            if (st && st->alerts.active_count > 0) {
-                count = st->alerts.active_count;
-                alerts = st->alerts.active_items;
-            }
+            uint8_t count = (st != NULL) ? st->alerts.active_count : 0;
+            const vehicle_alert_item_t *alerts = (st != NULL) ? st->alerts.active_items : NULL;
             uint8_t hiworld_count = 0;
-            for (uint8_t i = 0; i < count; i++) {
+            for (uint8_t i = 0; alerts != NULL && i < count; i++) {
                 if (alerts[i].alert_code != 0 && hiworld_count < 10) {
                     uint8_t offset = (uint8_t)(4 + (hiworld_count * 2));
                     payload[offset]     = (uint8_t)(alerts[i].alert_code >> 8);
@@ -231,10 +229,13 @@ static void on_hiworld_packet_received(const hiworld_packet_t *packet) {
     }
 
     if (packet->cmd == HIWORLD_CMD_CAR_TYPE_SET) {
-        /* Handled in hiworld_connection.c via two-mode architecture */
         s_handshake_received = true;
         s_handshake_ms = hal_get_tick_ms();
         s_injection_gate_unlocked = false;
+        hiworld_conn_handle_packet(&s_hw_conn_ctx, packet->cmd, packet->payload, packet->payload_len);
+    } else if (packet->cmd == HIWORLD_CMD_VERSION_QUERY ||
+               packet->cmd == HIWORLD_CMD_DATE_TIME_SET) {
+        hiworld_conn_handle_packet(&s_hw_conn_ctx, packet->cmd, packet->payload, packet->payload_len);
     } else if (packet->cmd == HIWORLD_CMD_QUERY) { /* 0x6A */
         uint8_t target = (packet->payload_len >= 1) ? packet->payload[0] : 0x00;
         handle_hiworld_query(target);
@@ -406,7 +407,6 @@ static void hiworld_init(void) {
 
 static void hiworld_feed_byte(uint8_t byte) {
     ensure_hiworld_initialized();
-    hiworld_conn_process_rx_byte(&s_hw_conn_ctx, byte);
     proto_hiworld_feed_byte(byte);
 }
 
@@ -803,18 +803,17 @@ static void hiworld_send_alert_single(const vehicle_alert_item_t *alert) {
 }
 
 static void hiworld_send_alerts_summary(const vehicle_alert_item_t *alerts, uint8_t count) {
-    if (alerts != NULL) {
-        if (count > CANBOX_MAX_ACTIVE_ALERTS) {
-            count = CANBOX_MAX_ACTIVE_ALERTS;
+    if (alerts == NULL) {
+        const vehicle_state_t *st = can_router_get_state();
+        if (st != NULL) {
+            alerts = st->alerts.active_items;
+            count = st->alerts.active_count;
+        } else {
+            count = 0;
         }
-        s_cached_alert_count = count;
-        if (count > 0) {
-            memcpy(s_cached_alerts, alerts, count * sizeof(vehicle_alert_item_t));
-        }
-    } else {
-        /* Retransmit cached summary */
-        count = s_cached_alert_count;
-        alerts = s_cached_alerts;
+    }
+    if (count > CANBOX_MAX_ACTIVE_ALERTS) {
+        count = CANBOX_MAX_ACTIVE_ALERTS;
     }
 
 #if (HIWORLD_ENABLE_ALERT_0X42 != 0)
@@ -823,7 +822,7 @@ static void hiworld_send_alerts_summary(const vehicle_alert_item_t *alerts, uint
     /* D0..D2: Reserved = 0x00 */
     /* D3: mNumber = count */
     uint8_t hiworld_count = 0;
-    for (uint8_t i = 0; i < count; i++) {
+    for (uint8_t i = 0; alerts != NULL && i < count; i++) {
         if (alerts[i].alert_code != 0 && hiworld_count < 10) {
             uint8_t offset = (uint8_t)(4 + (hiworld_count * 2));
             payload[offset]     = (uint8_t)(alerts[i].alert_code >> 8);
@@ -902,28 +901,11 @@ static void hiworld_send_audio_settings(const vehicle_audio_settings_t *audio) {
     }
 }
 
-static vehicle_radio_t   s_cached_radio_state;
-static vehicle_cdc_t     s_cached_cdc_state;
-static vehicle_cd_text_t s_cached_cd_text;
-static bool              s_cached_radio_valid = false;
-static bool              s_cached_cdc_valid = false;
-static bool              s_cached_cd_text_valid = false;
-
 static void hiworld_send_radio_state(const vehicle_radio_t *radio) {
-    if (radio != NULL) {
-        s_cached_radio_state = *radio;
-        s_cached_radio_valid = true;
-    } else {
-        if (!s_cached_radio_valid) {
-            const vehicle_state_t *st = can_router_get_state();
-            if (st != NULL) {
-                s_cached_radio_state = st->media.radio;
-            } else {
-                memset(&s_cached_radio_state, 0, sizeof(s_cached_radio_state));
-            }
-            s_cached_radio_valid = true;
-        }
-        radio = &s_cached_radio_state;
+    if (radio == NULL) {
+        const vehicle_state_t *st = can_router_get_state();
+        if (st == NULL) return;
+        radio = &st->media.radio;
     }
 
     uint8_t payload[14];
@@ -967,7 +949,9 @@ static void hiworld_send_radio_state(const vehicle_radio_t *radio) {
 static void hiworld_send_radio_text(const char *text, uint8_t len) {
     if (!text || len == 0) return;
     /* Do not emit radio text frames if audio source is not radio */
-    if (s_cached_radio_valid && (s_cached_radio_state.source_mode >= 0x20 || s_cached_radio_state.power_status == 0)) {
+    const vehicle_state_t *st = can_router_get_state();
+    if (st != NULL && st->media.radio.present &&
+        (st->media.radio.source_mode >= 0x20 || st->media.radio.power_status == 0)) {
         return;
     }
     if (len > PSA_RD4_MAX_RADIO_TEXT_LEN) len = PSA_RD4_MAX_RADIO_TEXT_LEN;
@@ -980,20 +964,10 @@ static void hiworld_send_radio_text(const char *text, uint8_t len) {
 }
 
 static void hiworld_send_media_state(const vehicle_cdc_t *cdc) {
-    if (cdc != NULL) {
-        s_cached_cdc_state = *cdc;
-        s_cached_cdc_valid = true;
-    } else {
-        if (!s_cached_cdc_valid) {
-            const vehicle_state_t *st = can_router_get_state();
-            if (st != NULL) {
-                s_cached_cdc_state = st->media.cdc;
-                s_cached_cdc_valid = true;
-            } else {
-                return;
-            }
-        }
-        cdc = &s_cached_cdc_state;
+    if (cdc == NULL) {
+        const vehicle_state_t *st = can_router_get_state();
+        if (st == NULL) return;
+        cdc = &st->media.cdc;
     }
 
     uint8_t payload[11];
@@ -1019,22 +993,12 @@ static void hiworld_send_media_state(const vehicle_cdc_t *cdc) {
 }
 
 static void hiworld_send_cd_text(const vehicle_cd_text_t *cd_text) {
-    if (cd_text != NULL) {
-        if (!cd_text->valid) return;
-        s_cached_cd_text = *cd_text;
-        s_cached_cd_text_valid = true;
-    } else {
-        if (!s_cached_cd_text_valid) {
-            const vehicle_state_t *st = can_router_get_state();
-            if (st != NULL && st->media.cd_text.valid) {
-                s_cached_cd_text = st->media.cd_text;
-                s_cached_cd_text_valid = true;
-            } else {
-                return;
-            }
-        }
-        cd_text = &s_cached_cd_text;
+    if (cd_text == NULL) {
+        const vehicle_state_t *st = can_router_get_state();
+        if (st == NULL || !st->media.cd_text.valid) return;
+        cd_text = &st->media.cd_text;
     }
+    if (!cd_text->valid) return;
 
     uint8_t tx_buf[64];
     size_t tx_len = build_hiworld_cd_text(cd_text, tx_buf, sizeof(tx_buf));
@@ -1057,8 +1021,9 @@ static void hiworld_send_cd_list(const vehicle_cd_list_t *cd_list) {
 
 static void hiworld_send_radio_presets(const vehicle_radio_t *radio) {
     if (radio == NULL) {
-        if (!s_cached_radio_valid) return;
-        radio = &s_cached_radio_state;
+        const vehicle_state_t *st = can_router_get_state();
+        if (st == NULL) return;
+        radio = &st->media.radio;
     }
 
     /* Do not emit radio preset frames if audio source is not radio (e.g. AUX, CD, or Off) */
@@ -1172,3 +1137,5 @@ const hu_protocol_driver_t g_hu_protocol_hiworld = {
     .send_sniffer_packet = hiworld_send_sniffer_packet,
     .send_heartbeat = hiworld_send_heartbeat,
 };
+
+#endif /* CANBOX_HAS_PROTO_HIWORLD */

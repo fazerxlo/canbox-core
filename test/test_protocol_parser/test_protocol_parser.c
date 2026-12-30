@@ -1,5 +1,6 @@
 #include "unity.h"
 #include "hal/hal_can.h"
+#include "core/vehicle_profile.h"
 #include "protocols/hu_protocol.h"
 #include "protocols/hu_protocol_driver.h"
 
@@ -221,11 +222,35 @@ void test_hu_protocol_driver_switching(void) {
     TEST_ASSERT_TRUE(hu_protocol_set_active(HU_PROTOCOL_RAISE));
 }
 
+extern bool can_router_psa_static_bitmask_contains(uint32_t can_id);
+extern const vehicle_profile_t g_profile_psa;
+
+void test_psa_static_filter_bitmask_matches_rules(void) {
+    TEST_ASSERT_TRUE(vehicle_profile_set_active(VEHICLE_PROFILE_PSA_2004));
+    can_router_rebuild_filter();
+
+    for (uint32_t id = 0; id <= 0x7FFu; id++) {
+        bool in_rules = false;
+        for (uint8_t i = 0; i < g_profile_psa.rule_count; i++) {
+            if (g_profile_psa.rules[i].can_id == id) {
+                in_rules = true;
+                break;
+            }
+        }
+        TEST_ASSERT_EQUAL(in_rules, can_router_is_id_allowed(id));
+        TEST_ASSERT_EQUAL(in_rules, can_router_psa_static_bitmask_contains(id));
+    }
+
+    TEST_ASSERT_FALSE(can_router_is_id_allowed(0x800u));
+    TEST_ASSERT_FALSE(can_router_psa_static_bitmask_contains(0x800u));
+}
+
 int main(void) {
     UNITY_BEGIN();
 
-    // Protocol Driver Switching
+    // Protocol Driver Switching & Static PSA Filter Bitmask
     RUN_TEST(test_hu_protocol_driver_switching);
+    RUN_TEST(test_psa_static_filter_bitmask_matches_rules);
 
     // Raise Protocol Unit Tests
     RUN_TEST(test_raise_serialize_valid_packet);

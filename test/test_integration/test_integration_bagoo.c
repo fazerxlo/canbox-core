@@ -1,3 +1,8 @@
+#include "core/canbox_config.h"
+typedef int canbox_unused_tu_t;
+
+#if CANBOX_HAS_PROTO_BAGOO
+
 #include "test_integration_common.h"
 #include "protocols/proto_bagoo.h"
 
@@ -80,3 +85,5 @@ void test_integration_bagoo_hu_uart_to_canbox_version_query(void) {
     TEST_ASSERT_EQUAL_HEX8_ARRAY(expected_resp, rx_buf, sizeof(expected_resp));
 }
 
+
+#endif /* CANBOX_HAS_PROTO_BAGOO */

@@ -1,3 +1,8 @@
+#include "core/canbox_config.h"
+typedef int canbox_unused_tu_t;
+
+#if CANBOX_HAS_PROTO_HIWORLD
+
 #include "proto_hiworld.h"
 #include <string.h>
 
@@ -157,3 +162,5 @@ size_t proto_hiworld_serialize(uint8_t cmd, const uint8_t *payload, uint8_t payl
 
     return total_size;
 }
+
+#endif /* CANBOX_HAS_PROTO_HIWORLD */

@@ -1,3 +1,8 @@
+#include "core/canbox_config.h"
+typedef int canbox_unused_tu_t;
+
+#if CANBOX_HAS_PROTO_HIWORLD
+
 #include "protocols/hiworld_connection.h"
 #include "protocols/hiworld_car_mapping.h"
 #include "core/can_router.h"
@@ -6,7 +11,7 @@
 #include "hal/hal_system.h"
 #include <string.h>
 
-#define HIWORLD_RX_BUF_SIZE 256
+#define HIWORLD_RX_BUF_SIZE 32
 
 typedef enum {
     HW_PARSE_SOF1 = 0,
@@ -64,10 +69,7 @@ void hiworld_conn_init(hiworld_connection_ctx_t *ctx,
     ctx->state = HIWORLD_LINK_WAIT_MODEL;
     ctx->uart_tx = uart_tx;
     ctx->can_config = can_config;
-    if (fw_version_str) {
-        strncpy(ctx->fw_version, fw_version_str, sizeof(ctx->fw_version) - 1);
-        ctx->fw_version[sizeof(ctx->fw_version) - 1] = '\0';
-    }
+    ctx->fw_version = fw_version_str ? fw_version_str : "";
     ctx->feat1[0] = 0x60;
     ctx->feat1[1] = 0x12;
     ctx->feat2[0] = 0x00;
@@ -85,8 +87,9 @@ void hiworld_conn_init(hiworld_connection_ctx_t *ctx,
 
 void hiworld_conn_send_version(hiworld_connection_ctx_t *ctx) {
     if (!ctx) return;
-    size_t len = strlen(ctx->fw_version);
-    send_hiworld_frame(ctx, HIWORLD_CMD_VERSION_REPORT, (const uint8_t *)ctx->fw_version, (uint8_t)len);
+    const char *ver = ctx->fw_version ? ctx->fw_version : "";
+    size_t len = strlen(ver);
+    send_hiworld_frame(ctx, HIWORLD_CMD_VERSION_REPORT, (const uint8_t *)ver, (uint8_t)len);
 }
 
 void hiworld_conn_set_feature_enables(hiworld_connection_ctx_t *ctx, const uint8_t *feat1, const uint8_t *feat2) {
@@ -126,7 +129,7 @@ void hiworld_conn_reset_024_state(hiworld_connection_ctx_t *ctx) {
     }
 }
 
-static void handle_parsed_command(hiworld_connection_ctx_t *ctx, uint8_t cmd_id, const uint8_t *payload, uint8_t len) {
+void hiworld_conn_handle_packet(hiworld_connection_ctx_t *ctx, uint8_t cmd_id, const uint8_t *payload, uint8_t len) {
     if (!ctx) return;
 
     switch (cmd_id) {
@@ -299,7 +302,7 @@ void hiworld_conn_process_rx_byte(hiworld_connection_ctx_t *ctx, uint8_t byte) {
                 uint8_t actual_cs = hiworld_calc_checksum(s_rx_buf, total_len);
 
                 if (expected_cs == actual_cs) {
-                    handle_parsed_command(ctx, s_cmd_id, &s_rx_buf[4], s_payload_len);
+                    hiworld_conn_handle_packet(ctx, s_cmd_id, &s_rx_buf[4], s_payload_len);
                 }
             }
 
@@ -327,3 +330,5 @@ void hiworld_conn_task_periodic(hiworld_connection_ctx_t *ctx, uint32_t now_mill
         }
     }
 }
+
+#endif /* CANBOX_HAS_PROTO_HIWORLD */

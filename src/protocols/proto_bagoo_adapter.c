@@ -1,3 +1,8 @@
+#include "core/canbox_config.h"
+typedef int canbox_unused_tu_t;
+
+#if CANBOX_HAS_PROTO_BAGOO
+
 #include "protocols/hu_protocol.h"
 #include "protocols/hu_protocol_driver.h"
 #include "proto_bagoo.h"
@@ -145,3 +150,5 @@ const hu_protocol_driver_t g_hu_protocol_bagoo = {
     .send_heartbeat = bagoo_send_heartbeat,
 };
 
+
+#endif /* CANBOX_HAS_PROTO_BAGOO */

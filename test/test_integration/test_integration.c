@@ -1,4 +1,5 @@
 #include "unity.h"
+#include "core/canbox_config.h"
 #include "test_integration_common.h"
 #include "hal/hal_uart.h"
 #include <fcntl.h>
@@ -14,8 +15,12 @@ void setUp(void) {
     hal_can_set_silent(false);
     hal_uart_init(UART_BAUD_38400);
     can_router_init();
+#if CANBOX_HAS_PROTO_RAISE
     // Default to Raise protocol for base tests
     hu_protocol_set_active(HU_PROTOCOL_RAISE);
+#elif CANBOX_HAS_PROTO_HIWORLD
+    hu_protocol_set_active(HU_PROTOCOL_HIWORLD);
+#endif
 
     if (s_slave_fd >= 0) {
         close(s_slave_fd);
@@ -112,6 +117,7 @@ void test_scenario_rd4_cold_hotplug_vs_parked_power_knob(void);
 int main(void) {
     UNITY_BEGIN();
 
+#if CANBOX_HAS_PROTO_RAISE
     // 1. Raise Protocol Integration Tests
     RUN_TEST(test_integration_raise_steering_wheel_volume_up_pipeline);
     RUN_TEST(test_integration_raise_door_status_pipeline);
@@ -119,7 +125,9 @@ int main(void) {
     RUN_TEST(test_integration_raise_hu_uart_to_canbox_version_query);
     RUN_TEST(test_integration_raise_runtime_car_selection);
     RUN_TEST(test_integration_raise_downlink_trip_reset_pipeline);
+#endif
 
+#if CANBOX_HAS_PROTO_HIWORLD
     // 2. Hiworld Protocol Integration Tests
     RUN_TEST(test_integration_hiworld_steering_wheel_volume_up_pipeline);
     RUN_TEST(test_integration_hiworld_steering_angle_trajectory_pipeline);
@@ -157,11 +165,14 @@ int main(void) {
     RUN_TEST(test_integration_hiworld_downlink_trip_reset_20_frame_burst);
     RUN_TEST(test_integration_hiworld_peak_telemetry_1hz_rate_limit_and_ign_reset);
     RUN_TEST(test_integration_hiworld_dpf_regen_toast_journal_and_completion);
+#endif
 
+#if CANBOX_HAS_PROTO_BAGOO
     // 3. Bagoo Protocol Integration Tests
     RUN_TEST(test_integration_bagoo_steering_wheel_volume_up_pipeline);
     RUN_TEST(test_integration_bagoo_door_status_pipeline);
     RUN_TEST(test_integration_bagoo_hu_uart_to_canbox_version_query);
+#endif
 
     // 4. Real CAN Log Scenarios
     RUN_TEST(test_scenario_ignition_off_after_power_on);

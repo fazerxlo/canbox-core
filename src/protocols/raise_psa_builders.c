@@ -1,3 +1,8 @@
+#include "core/canbox_config.h"
+typedef int canbox_unused_tu_t;
+
+#if CANBOX_HAS_PROTO_RAISE
+
 #include "protocols/raise_psa_builders.h"
 #include "proto_raise.h"
 #include <string.h>
@@ -425,3 +430,5 @@ size_t build_raise_adas(const canbox_adas_state_t *adas, uint8_t *out) {
     return 10;
 }
 
+
+#endif /* CANBOX_HAS_PROTO_RAISE */

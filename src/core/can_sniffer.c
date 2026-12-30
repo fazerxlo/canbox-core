@@ -1,4 +1,8 @@
 #include "core/can_sniffer.h"
+#include "core/canbox_config.h"
+
+#if CANBOX_ENABLE_SNIFFER
+
 #include "protocols/hu_protocol.h"
 #include "hal/hal_gpio.h"
 #include <string.h>
@@ -579,3 +583,22 @@ uint16_t can_sniffer_get_dropped_count(void) {
 uint8_t can_sniffer_get_unique_id_count(void) {
     return s_num_ids;
 }
+
+#else /* !CANBOX_ENABLE_SNIFFER */
+
+void can_sniffer_init(void) {}
+void can_sniffer_start(uint8_t mode, uint8_t duration_s, uint32_t now_ms) {
+    (void)mode; (void)duration_s; (void)now_ms;
+}
+void can_sniffer_stop(uint32_t now_ms) { (void)now_ms; }
+void can_sniffer_abort(uint32_t now_ms) { (void)now_ms; }
+bool can_sniffer_is_active(void) { return false; }
+void can_sniffer_on_can_frame(const can_frame_t *frame, bool is_tx, uint32_t now_ms) {
+    (void)frame; (void)is_tx; (void)now_ms;
+}
+void can_sniffer_poll_10ms(uint32_t now_ms) { (void)now_ms; }
+uint16_t can_sniffer_get_dropped_count(void) { return 0; }
+uint8_t can_sniffer_get_unique_id_count(void) { return 0; }
+void can_sniffer_set_min_delta_interval_ms(uint16_t interval_ms) { (void)interval_ms; }
+
+#endif /* CANBOX_ENABLE_SNIFFER */

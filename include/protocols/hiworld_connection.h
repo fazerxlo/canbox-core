@@ -110,7 +110,7 @@ typedef struct {
     hiworld_link_state_t state;
     uint8_t              car_model_id;
     uint8_t              car_variant;
-    char                 fw_version[64];
+    const char          *fw_version;
 
     uint32_t             last_rx_millis;
     uint32_t             last_handshake_millis;
@@ -145,6 +145,7 @@ void hiworld_conn_init(hiworld_connection_ctx_t *ctx,
                        hiworld_uart_tx_fn uart_tx,
                        hiworld_can_config_fn can_config);
 
+void hiworld_conn_handle_packet(hiworld_connection_ctx_t *ctx, uint8_t cmd_id, const uint8_t *payload, uint8_t len);
 void hiworld_conn_process_rx_byte(hiworld_connection_ctx_t *ctx, uint8_t byte);
 void hiworld_conn_task_periodic(hiworld_connection_ctx_t *ctx, uint32_t now_millis);
 void hiworld_conn_send_version(hiworld_connection_ctx_t *ctx);

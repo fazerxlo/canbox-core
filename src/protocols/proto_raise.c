@@ -1,3 +1,8 @@
+#include "core/canbox_config.h"
+typedef int canbox_unused_tu_t;
+
+#if CANBOX_HAS_PROTO_RAISE
+
 #include "proto_raise.h"
 #include <string.h>
 
@@ -114,3 +119,5 @@ size_t proto_raise_serialize(uint8_t cmd, const uint8_t *payload, uint8_t len, u
 
     return total_len;
 }
+
+#endif /* CANBOX_HAS_PROTO_RAISE */

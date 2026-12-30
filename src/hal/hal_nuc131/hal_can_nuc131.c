@@ -13,7 +13,14 @@
 #define CAN_RX_OBJ_END       31u
 #define CAN_WAIT_TIMEOUT     10000u
 
-static can_frame_t s_rx_storage[NUC_CAN_RX_RING_SIZE];
+typedef struct {
+    uint16_t id_flags; /* bits 0..10: 11-bit std ID; bit 14: remote; bit 15: extended */
+    uint8_t  dlc;
+    uint8_t  reserved;
+    uint8_t  data[8];
+} nuc_can_rx_slot_t; /* 12 bytes * 64 = 768 B */
+
+static nuc_can_rx_slot_t s_rx_storage[NUC_CAN_RX_RING_SIZE];
 static ring_buffer_t s_can_rx_rb;
 
 /* Shared with hal_system_nuc131.c so ISR flag clearing before WFI return never loses CAN wake state */
@@ -113,7 +120,7 @@ static void hal_can_handle_fault_status(uint32_t sts) {
 }
 
 hal_status_t hal_can_init(can_baudrate_t baudrate) {
-    ring_buffer_init(&s_can_rx_rb, s_rx_storage, sizeof(can_frame_t), NUC_CAN_RX_RING_SIZE);
+    ring_buffer_init(&s_can_rx_rb, s_rx_storage, sizeof(nuc_can_rx_slot_t), NUC_CAN_RX_RING_SIZE);
     s_bus_off_pending = false;
     s_can_silent = true;
     s_last_boff_recovery_ms = 0;
@@ -288,7 +295,18 @@ hal_status_t hal_can_receive(can_frame_t *frame) {
         }
     }
 
-    return ring_buffer_pop(&s_can_rx_rb, frame) ? HAL_STATUS_OK : HAL_STATUS_TIMEOUT;
+    nuc_can_rx_slot_t slot;
+    if (!ring_buffer_pop(&s_can_rx_rb, &slot)) {
+        return HAL_STATUS_TIMEOUT;
+    }
+
+    frame->id = (uint32_t)(slot.id_flags & 0x7FFu);
+    frame->dlc = slot.dlc;
+    frame->is_remote = (slot.id_flags & (1u << 14)) != 0u;
+    frame->is_extended = (slot.id_flags & (1u << 15)) != 0u;
+    frame->timestamp_ms = 0u;
+    memcpy(frame->data, slot.data, 8);
+    return HAL_STATUS_OK;
 }
 
 void CAN0_IRQHandler(void) {
@@ -313,15 +331,19 @@ void CAN0_IRQHandler(void) {
                 STR_CANMSG_T rx_msg;
                 CAN_Receive(CAN0, obj_idx, &rx_msg);
 
-                can_frame_t frame;
-                frame.id = rx_msg.Id;
-                frame.dlc = rx_msg.DLC;
-                frame.is_extended = (rx_msg.IdType == CAN_EXT_ID);
-                frame.is_remote = (rx_msg.FrameType == CAN_REMOTE_FRAME);
-                frame.timestamp_ms = hal_get_tick_ms();
-                memcpy(frame.data, rx_msg.Data, 8);
+                nuc_can_rx_slot_t slot;
+                slot.id_flags = (uint16_t)(rx_msg.Id & 0x7FFu);
+                if (rx_msg.FrameType == CAN_REMOTE_FRAME) {
+                    slot.id_flags |= (uint16_t)(1u << 14);
+                }
+                if (rx_msg.IdType == CAN_EXT_ID) {
+                    slot.id_flags |= (uint16_t)(1u << 15);
+                }
+                slot.dlc = rx_msg.DLC;
+                slot.reserved = 0u;
+                memcpy(slot.data, rx_msg.Data, 8);
 
-                ring_buffer_push(&s_can_rx_rb, &frame);
+                ring_buffer_push(&s_can_rx_rb, &slot);
             } else {
                 /* Clear any unexpected pending bit on TX objects using IF[1] */
                 can_wait_if(CAN0, 1);
