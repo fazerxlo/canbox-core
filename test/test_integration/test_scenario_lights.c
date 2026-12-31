@@ -193,3 +193,47 @@ void test_scenario_handbrake_0x128_authority(void) {
     TEST_ASSERT_EQUAL_UINT32(21, len);
     TEST_ASSERT_TRUE((out_buf[4] & 0x08U) == 0U);
 }
+
+void test_scenario_fuel_low_warning_0x128_authority(void) {
+    can_router_init();
+    const vehicle_state_t *state = can_router_get_state();
+
+    /* 1. Low-fuel popup on 0x1A1 (0x00E0) must NOT latch state->fuel_low_warning */
+    can_frame_t frame_1a1 = {
+        .id = 0x1A1, .dlc = 8,
+        .data = {0x80, 0xE0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}
+    };
+    can_router_process_can(&frame_1a1);
+    TEST_ASSERT_FALSE_MESSAGE(state->fuel_low_warning, "0x1A1 0x00E0 must not latch fuel_low_warning");
+
+    /* 2. Cluster low-fuel lamp ON: 0x128 B0[4] (0x10) = 1 */
+    can_frame_t frame_128 = {
+        .id = 0x128, .dlc = 8,
+        .data = {0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}
+    };
+    can_router_process_can(&frame_128);
+    TEST_ASSERT_TRUE_MESSAGE(state->fuel_low_warning, "0x128 B0=0x10 must assert fuel_low_warning");
+
+    /* Verify Cmd 0xEB Byte 0 Bit 4 (0x10) and Cmd 0x1A Byte 1 Bit 4 (0x10) reflect fuel_low_warning=true */
+    uint8_t out_buf[24];
+    size_t len = build_hiworld_telemetry_eb(state, out_buf, sizeof(out_buf));
+    TEST_ASSERT_EQUAL_UINT32(21, len);
+    TEST_ASSERT_TRUE((out_buf[4] & 0x10U) != 0U);
+
+    len = build_hiworld_telemetry_1a(state, out_buf, sizeof(out_buf));
+    TEST_ASSERT_EQUAL_UINT32(17, len);
+    TEST_ASSERT_TRUE((out_buf[5] & 0x10U) != 0U);
+
+    /* 3. Cluster low-fuel lamp OFF after refueling: 0x128 B0[4] (0x10) = 0 */
+    frame_128.data[0] = 0x00;
+    can_router_process_can(&frame_128);
+    TEST_ASSERT_FALSE_MESSAGE(state->fuel_low_warning, "0x128 B0=0x00 must clear fuel_low_warning");
+
+    len = build_hiworld_telemetry_eb(state, out_buf, sizeof(out_buf));
+    TEST_ASSERT_EQUAL_UINT32(21, len);
+    TEST_ASSERT_TRUE((out_buf[4] & 0x10U) == 0U);
+
+    len = build_hiworld_telemetry_1a(state, out_buf, sizeof(out_buf));
+    TEST_ASSERT_EQUAL_UINT32(17, len);
+    TEST_ASSERT_TRUE((out_buf[5] & 0x10U) == 0U);
+}

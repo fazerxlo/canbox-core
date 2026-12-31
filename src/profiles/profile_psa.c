@@ -144,6 +144,12 @@ static void psa_decode_wheel_keys_0x128(const can_frame_t *frame, vehicle_state_
     if (frame->dlc >= 1) {
         /* Byte 0 Bit 5 (0x20): Parking brake / handbrake warning lamp (1=pulled, 0=released) */
         state->handbrake = (frame->data[0] & (1U << 5)) != 0;
+        /* Byte 0 Bit 4 (0x10): Low fuel reserve warning lamp (1=low, 0=normal) */
+        bool low_fuel = (frame->data[0] & (1U << 4)) != 0;
+        if (low_fuel != state->fuel_low_warning) {
+            state->fuel_low_warning = low_fuel;
+            state->dirty.telemetry = true;
+        }
     }
     if (frame->dlc >= 5) {
         uint8_t light_flags = frame->data[4];
@@ -398,11 +404,6 @@ void psa_dpf_periodic_100ms(vehicle_state_t *state) {
 static void psa_decode_alert_message_0x1a1_profile(const can_frame_t *frame, vehicle_state_t *state) {
     if (!frame || !state) return;
     psa_decode_alert_message_0x1a1(frame->data, frame->dlc, &state->alerts.realtime_alert);
-    if (state->alerts.realtime_alert.alert_code == PSA_HIWORLD_ALERT_LOW_FUEL ||
-        state->alerts.realtime_alert.can_alarm_id == 0x00E0) {
-        state->fuel_low_warning = state->alerts.realtime_alert.is_active;
-        state->dirty.telemetry = true;
-    }
     state->dirty.alert_realtime = true;
 }
 

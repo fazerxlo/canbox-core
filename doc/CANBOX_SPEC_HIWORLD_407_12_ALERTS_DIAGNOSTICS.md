@@ -246,7 +246,7 @@ The Android Head Unit (`PeugeotDataController.getWarningString`) incorporates a 
 | **Rear Seatbelts Not Fastened** | `0x00D3` / `0x00F7`..`0x00F9` | Passthrough | `3` (BELT) | **None of rear passenger seat belts fastened** / **Rear LH/Center/RH seat belt not fastened** |
 | **Risk of Black Ice** | `0x00D8` (216) | `0x00D8` (passthrough) | `0` (INFO) | **Risk of black ice.** |
 | **Screen Washer Fluid Low** | `0x00DF` (223) | `0x00DF` (passthrough) | `0` (INFO) | **Screen washer fluid level low.** |
-| **Fuel Level Low** | `0x00E0` (224) | `0x0001` (`PSA_HIWORLD_ALERT_LOW_FUEL`) | `0` (INFO) | **Fuel level low.** *(also latches `state->fuel_low_warning`)* |
+| **Fuel Level Low** | `0x00E0` (224) | `0x0001` (`PSA_HIWORLD_ALERT_LOW_FUEL`) | `0` (INFO) | **Fuel level low.** *(HU low-fuel icon is driven live by `0x128` B0[4], not latched here)* |
 | **Remote Key Battery Spent** | `0x00E3` (227) | `0x000A` (`PSA_HIWORLD_ALERT_KEY_BATTERY`) | `0` (INFO) | **Remote control battery spent.** |
 | **Tyre Pressures Not Monitored** | `0x00E5` (229) | `0x009A` (`PSA_HIWORLD_ALERT_TPMS_UNDER_FL`) | `1` (SERVICE) | **Tyre pressure(s) not monitored.** |
 | **Diagnosis In Progress / Completed** | `0x00F0` (240) / `0x00F1` (241) | `0x00F0` / `0x00F1` | `0` (INFO) | **Diagnosis in progress...** / **Diagnosis completed** |
