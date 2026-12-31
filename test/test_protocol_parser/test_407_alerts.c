@@ -410,9 +410,9 @@ void test_peugeot_407_alert_diagnostic_cycle_and_toggle_bit(void) {
 
 void test_peugeot_407_csv_alerts_iteration(void) {
     const char *paths[] = {
-        "doc/RT4_CAN_ALERTS_0x1A1.csv",
-        "../doc/RT4_CAN_ALERTS_0x1A1.csv",
-        "../../doc/RT4_CAN_ALERTS_0x1A1.csv",
+        "doc/vehicles/peugeot-407/alerts-0x1A1.csv",
+        "../doc/vehicles/peugeot-407/alerts-0x1A1.csv",
+        "../../doc/vehicles/peugeot-407/alerts-0x1A1.csv",
         NULL
     };
     FILE *fp = NULL;
@@ -420,7 +420,7 @@ void test_peugeot_407_csv_alerts_iteration(void) {
         fp = fopen(paths[p], "r");
         if (fp != NULL) break;
     }
-    TEST_ASSERT_NOT_NULL_MESSAGE(fp, "Failed to open doc/RT4_CAN_ALERTS_0x1A1.csv");
+    TEST_ASSERT_NOT_NULL_MESSAGE(fp, "Failed to open doc/vehicles/peugeot-407/alerts-0x1A1.csv");
 
     char line[1024];
     /* Skip CSV header */

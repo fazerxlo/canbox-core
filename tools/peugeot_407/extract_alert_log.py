@@ -333,9 +333,7 @@ class AlertDatabase:
         if not csv_path or not os.path.exists(csv_path):
             csv_path = os.path.join(os.path.dirname(__file__), "..", "..", "doc", "vehicles", "peugeot-407", "alerts-0x1A1.csv")
             if not os.path.exists(csv_path):
-                csv_path = os.path.join(os.path.dirname(__file__), "..", "..", "doc", "RT4_CAN_ALERTS_0x1A1.csv")
-            if not os.path.exists(csv_path):
-                csv_path = "doc/RT4_CAN_ALERTS_0x1A1.csv"
+                csv_path = "doc/vehicles/peugeot-407/alerts-0x1A1.csv"
 
         if os.path.exists(csv_path):
             try:
@@ -889,7 +887,7 @@ def main():
         description="Extract and decode Alert Log request data and active vehicle alerts from OpenCanbox dump logs."
     )
     parser.add_argument("log_file", help="Path to E2E dump log file (dump_*.log)")
-    parser.add_argument("--csv", default=None, help="Path to RT4_CAN_ALERTS_0x1A1.csv")
+    parser.add_argument("--csv", default=None, help="Path to doc/vehicles/peugeot-407/alerts-0x1A1.csv")
     parser.add_argument("--c-profile", default=None, help="Path to peugeot_407.c")
     parser.add_argument("--summary-only", action="store_true", help="Print only summary tables")
 
