@@ -35,7 +35,7 @@
 When diagnosing PSA CAN bus communication or playing back raw `candump` / `dump_*.log` scenarios on test benches or in-vehicle, streaming raw 125 kbps CAN bus traffic directly over a 38,400 bps UART bridge would immediately overflow the MCU's internal 128-byte UART transmit buffer and drop frames.
 
 The **30-second Reconstructable CAN Delta Sniffer Mode** provides an on-demand protocol running inside `canbox-core` that:
-1. Tracks up to **80 unique CAN IDs** (`SNIFFER_MAX_IDS = 80`) in a compact static state table without dynamic heap allocation (fitting cleanly within the NUC131 8 KB SRAM ceiling).
+1. Tracks up to **48 unique CAN IDs on NUC131** (`SNIFFER_MAX_IDS = 48` on `PLATFORM_NUC131`, `80` on host / larger MCUs) in a compact static state table without dynamic heap allocation (fitting cleanly within the NUC131 8 KB SRAM ceiling with `~4.3 KB` free stack headroom; can also be compiled out via `CANBOX_ENABLE_SNIFFER=0` in `include/core/canbox_config.h`).
 2. Emits compact binary records **only on initial discovery, payload transitions, DLC changes, or injected `CAN_TX` frames**.
 3. Accumulates repeat counters and estimates frame periods for periodic unchanged frames without transmitting them during steady state.
 4. Flushes an End-of-Capture summary batch upon session expiration so the entire 30-second full-rate CAN stream can be deterministically reconstructed offline.
@@ -156,7 +156,7 @@ The 3.0-second CAN silence inactivity sleep watchdog inside `can_router_periodic
 The Nuvoton NUC131 microcontroller transmits over blocking `UART0` (16-byte hardware TX FIFO) at 38,400 baud (wire ceiling $\approx 3,840\text{ B/s} = 38.4\text{ B / 10 ms}$).
 
 - **Byte-Budgeted Pacing:** `can_sniffer_poll_10ms()` refills a token bucket by `SNIFFER_UART_BYTES_PER_10MS = 24` bytes per 10 ms tick (`2,400 B/s` $\approx 62.5\%$ of wire speed), capped at `SNIFFER_UART_BURST_CAP = 57` bytes (at most one $\le 57$-byte wire frame per tick, with guaranteed inter-frame idle gaps).
-- **Zero-Drop `INIT` & Priority Scheduling:** Every discovered CAN ID is tracked directly in `s_id_table` (`SNIFFER_MAX_IDS = 80`) with per-ID `INIT_SENT` and `DIRTY` flags. Unsent `INIT` entries drain at highest priority before `CAN_TX`/ISO-TP bursts and periodic deltas, guaranteeing constant baseline IDs (`0x036`, `0x128`, `0x3B6`, `0x1E3`, `0x217`) are never lost during `t=0` bursts.
+- **Zero-Drop `INIT` & Priority Scheduling:** Every discovered CAN ID is tracked directly in `s_id_table` (`SNIFFER_MAX_IDS = 48` on `PLATFORM_NUC131`, `80` on host / larger MCUs) with per-ID `INIT_SENT` and `DIRTY` flags. Unsent `INIT` entries drain at highest priority before `CAN_TX`/ISO-TP bursts and periodic deltas, guaranteeing constant baseline IDs (`0x036`, `0x128`, `0x3B6`, `0x1E3`, `0x217`) are never lost during `t=0` bursts.
 - **Per-ID Delta Throttling & ISO-TP Burst Preservation:** High-churn periodic IDs (e.g., `0x0B6` @ 50 ms, `0x10B`/`0x134`/`0x0E6` @ 90–100 ms) are coalesced in place and rate-limited to `SNIFFER_DEFAULT_MIN_DELTA_MS = 200 ms` (5 Hz max, configurable via `can_sniffer_set_min_delta_interval_ms()`), while quiet-then-burst ISO-TP messages (e.g., `0x0A4` CD-Text) bypass coalescing through a reserved event queue.
 - **Guaranteed Paced `SUMMARY` + `FINISHED` Flush:** At session stop/expiry, all tracked IDs in `s_id_table` are flushed in byte-budgeted `0x02` summary batches before emitting `0xFF` (`total_unique_ids`, `dropped_events`).
 
@@ -230,5 +230,5 @@ All verification vectors are covered under `test/test_protocol_parser/test_can_s
 | `test_can_sniffer_suppresses_hu_actions_locks_acc_and_lights` | Validates suppression of UI commands, ACC lock ON, and lighting GPIO hold during log playback. |
 | `test_can_sniffer_hard_30s_timeout_without_hu_stop` | Verifies hard 30s duration clamp and automatic summary/finished flush without HU stop command. |
 | `test_can_sniffer_53_id_bsi_burst_and_noisy_stress` | Full 53-ID BSI burst + noisy `0x0B6`/`0x10B`/`0x134`/`0x0E6` + 6-frame ISO-TP `0x0A4` + `0x24` keepalive stress test proving zero lost `INIT` IDs, bounded UART byte rate, and complete `SUMMARY`/`FINISHED` flush. |
-| `test_can_sniffer_over_64_ids_tracks_late_0x0a4` | Proves `SNIFFER_MAX_IDS = 80` tracks > 64 baseline IDs plus late-arriving `0x0A4` with zero drops. |
+| `test_can_sniffer_over_64_ids_tracks_late_0x0a4` | Proves host `SNIFFER_MAX_IDS = 80` tracks > 64 baseline IDs plus late-arriving `0x0A4` with zero drops (`PLATFORM_NUC131` uses `48` to preserve SRAM headroom). |
 

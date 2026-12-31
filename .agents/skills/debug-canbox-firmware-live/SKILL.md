@@ -60,7 +60,7 @@ timeout 1.5s candump -tz can0 -n 20
 
 ### Connection Failure Stop-and-Ask Rules
 1. **ADB Offline / Unreachable:** If `ADB_DEV` is empty after checking `adb devices` and one `adb connect 192.168.1.33:9876`, **STOP immediately and ask the user to connect/enable ADB on the Head Unit**. Never scan IPs or loop.
-2. **`can0` Down / Missing:** If `ip link show can0` is `DOWN` or missing, try `../simulator/slcan.sh` (or `slcand -o -c -s4 /dev/ttyUSB0 can0 && ip link set up can0 txqueuelen 1000`). If `/dev/ttyUSB*` is absent or requires root (`sudo`), **STOP and ask the user** to bring up `can0`.
+2. **`can0` Down / Missing:** If `ip link show can0` is `DOWN` or missing, manage it strictly via `./tools/slcan.sh` (never raw `slcand`). If `/dev/ttyUSB*` is absent or requires `sudo`, **STOP and ask the user** to bring up `can0`.
 3. **ST-Link Disconnected:** When authorized to flash, if OpenOCD fails with `Error: open failed` / `libusb_open failed`, **STOP and ask the user to check the ST-Link USB/SWD connection**.
 
 ---
@@ -154,6 +154,15 @@ When the Canbox stops responding and ST-Link is connected, **always capture full
 * **One-Shot Build & Fast Differential Flash Application (`0x2000`):**
   ```bash
   ~/.platformio/penv/bin/pio run -s -e raise_nuc131 && (pgrep -x openocd >/dev/null || (openocd -f openocd_nuc131.cfg -d0 >/tmp/openocd.log 2>&1 & sleep 0.5)) && python3 tools/nuc131_flasher.py .pio/build/raise_nuc131/program.bin 0x2000
+  ```
+* **1-Call NUC131 Bench Preflight Before Flashing or SVT (`tools/check_nuc131_bench.py`):**
+  - Verifies USB (`ST-Link`, `CH340`, `FTDI`, `/dev/ttyRealCanbox`), `can0` (`UP`, no competing `slcand`/`SavvyCAN`, passive BSI check), **emulates PSA CAN wake (`0x0F6`/`0x036`) + `0x220` door open/closed toggle and verifies Hiworld `0x12`/`0xF0` UART RX**, and probes ST-Link `CAN0` (`TEC`/`REC`/`BOFF`/`SILENT`) without resetting/halting.
+  - Auto-skips CAN TX if Physical BSI traffic is detected on `can0`. Use `--skip-can-tx --skip-uart-tx` during passive live-bug diagnosis (§0).
+  ```bash
+  # Full isolated-bench preflight (CAN wake + 0x220->0x12 UART verify + ST-Link):
+  python3 tools/check_nuc131_bench.py
+  # Passive-only (no CAN/UART TX) or without ST-Link attached:
+  python3 tools/check_nuc131_bench.py --skip-can-tx --skip-uart-tx --skip-stlink
   ```
 * **1-Call Live Register & Sleep/Glitch Verification (`tools/nuc131_diag.py`):**
   - **Never** write ad-hoc inline `python3 -c` OpenOCD socket scripts or dump > 40 lines of `objdump -d` in context. Use `tools/nuc131_diag.py`:
