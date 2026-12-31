@@ -3,7 +3,7 @@
 Workbench USB Hardware Port Auto-Discovery
 =========================================
 Resolves serial devices by persistent USB VID:PID hardware signatures
-(matching tools/canbox_e2e_logger.py) so port renumbering (/dev/ttyUSB0,
+(matching tools/bench/canbox_e2e_logger.py) so port renumbering (/dev/ttyUSB0,
 /dev/ttyUSB1, /dev/ttyUSB3, etc.) on reboots or reconnects never breaks
 automation.
 

@@ -15,7 +15,7 @@ This skill guides testing and validating **any** OpenCanbox Core subsystem (Pers
 ## 0. Fast-Path Workbench Topology & Zero-Flounder Rules
 
 ### Persistent USB Hardware Identification (Auto-Discovery by VID:PID)
-Port enumeration `/dev/ttyUSB*` changes when devices are replugged. All tools resolve ports automatically via `tools/canbox_usb_ports.py` using persistent USB hardware IDs:
+Port enumeration `/dev/ttyUSB*` changes when devices are replugged. All tools resolve ports automatically via `tools/bench/canbox_usb_ports.py` using persistent USB hardware IDs:
 
 | Role / Interface | Hardware Chip & USB VID:PID | Protocol & Parameters | Purpose & Auto-Discovery Behavior |
 | :--- | :--- | :--- | :--- |
@@ -43,8 +43,8 @@ Port enumeration `/dev/ttyUSB*` changes when devices are replugged. All tools re
 5. **BSI Personalization EEPROM Write Gate (`0x167` @ 100 ms + `0x15B` @ 500 ms — RT4 SW 8.31 Verified):**
    - When the physical EMF-C Multifunction Display is disconnected, the BSI monitors `0x167` (`TRAME_GENERALE_EMF`, canonical idle `08 06 FF FF 7F FF 00 00`) with a ~500 ms supervision timeout.
    - Pure `0x167` @ **100 ms (10 Hz)** + `0x15B` (`01 <B1..B7>` @ **500 ms / 2 Hz**) commits directly to physical BSI EEPROM **without** any `0x0DF`/`0x3E5` menu session handshake (verified 13/14 PASS on live 407 BSI; allow 5.0 s pending timeout since `selective_unlock` can take 3.46 s). Cold-boot `0x15B` before first valid `0x260` (`(B0 & 0x07) == 0x01`) must be `07 00 00 00 00 00 00 00`. Verified FMH (`B2[5]+B2[3:0]`): `0x00`=OFF, `0x21`=15s, `0x22`=30s, `0x24`=60s; Ambiance = `B3[7]` (never touches `B2`).
-   - Real bench VIN across BSI captures is **`VF36JRHRH21715383`** (`0x336` `'VF3'`, `0x3B6` `'6JRHRH'`, `0x2B6` `'21715383'`; simulator fake VIN `VF7SWYHYSJT721649` marks synthetic logs).
-6. **Bench PDC Reverse Overlay (`tools/hiworld_reverse_radar_test.py`):**
+   - Physical bench BSI broadcasts car VIN across `0x336`/`0x3B6`/`0x2B6` (synthetic simulator logs use `VF7SWYHYSJT721649`).
+6. **Bench PDC Reverse Overlay (`tools/peugeot_407/hiworld_hu_emulator.py radar`):**
    - Requires `ACC/IGN + Reverse + 0x41` (`RPM > 0` NOT required), plus MCU `BACK` wire or `--adb-trigger` (`com.qf.action.BACKCAR_START`, `KeyEvent 289`).
 7. **Single-Invocation Hardware Ablation Rule (Zero Interactive Trial-and-Error):**
    - Never run sequential one-off `python3 -c` CAN injection tests across 10–20 turns. Extract all candidate CAN IDs/periods from the reference trace in Turn 1, then run a single automated Python ablation script (with `can_filters=[...]`) in Turn 2 that tests all combinations in one process.
@@ -53,8 +53,8 @@ Port enumeration `/dev/ttyUSB*` changes when devices are replugged. All tools re
 
 | Car Module (ECU) | Status | Owned TX CAN IDs (NEVER collide!) | Required Wakeup / Prerequisite Keepalives | Notes / Verification |
 | :--- | :---: | :--- | :--- | :--- |
-| **1. BSI** | On Bench | `0x036, 0x0F6, 0x120, 0x128, 0x1A1, 0x220, 0x221, 0x260, 0x261, 0x2A1, 0x361, 0x3B6` | Self-wakes on +APC/`0x036`/`0x0F6`. Needs pure `0x167` @ 10 Hz (`08 06 FF FF 7F FF 00 00`) for `0x15B` (no `0x0DF`/`0x3E5` menu handshake); `0x0B6` (900 RPM)+`0x12D` for Rear Defrost. | `tools/test_bsi_settings.py` |
-| **2. Climate Panel (HVAC)** | On Bench | `0x1D0` (DLC 7), `0x1E3` (DLC 7), `0x12D` | `0x036` (`0x01`), `0x0F6` (`0x88` +APC), `0x0DF` (`10 00 50` @ 500 ms). | `tools/test_clima_canbox.py` |
+| **1. BSI** | On Bench | `0x036, 0x0F6, 0x120, 0x128, 0x1A1, 0x220, 0x221, 0x260, 0x261, 0x2A1, 0x361, 0x3B6` | Self-wakes on +APC/`0x036`/`0x0F6`. Needs pure `0x167` @ 10 Hz (`08 06 FF FF 7F FF 00 00`) for `0x15B` (no `0x0DF`/`0x3E5` menu handshake); `0x0B6` (900 RPM)+`0x12D` for Rear Defrost. | `tools/peugeot_407/bsi_workbench.py` |
+| **2. Climate Panel (HVAC)** | On Bench | `0x1D0` (DLC 7), `0x1E3` (DLC 7), `0x12D` | `0x036` (`0x01`), `0x0F6` (`0x88` +APC), `0x0DF` (`10 00 50` @ 500 ms). | `tools/peugeot_407/hvac_workbench.py` |
 | **3. Blaupunkt RD4 Radio** | On Bench | `0x165` (DLC 4), `0x225, 0x265, 0x2A5, 0x125, 0x0A4` | `0x036`, `0x0F6`; VIN match (`0x2B6/336/3B6`). | `svt/base-bsi-radio.py` |
 | **4. EMF-C / RT4 / RT5** | Spare | `0x0DF, 0x15B, 0x167, 0x1ED, 0x3F6, 0x525` | **MDF Exclusion:** Disable simulator & `canbox-core` downlink TX on all 6 IDs when physical EMF is connected. | `psa_car_config_is_mdf_present()` |
 | **5. Parking Radar (AAS)** | Future | `0x0E1` (DLC 7) | `0x036`, `0x0F6` (`B7 & 0x80` Reverse), `0x0B6` (`<15 km/h`). | `svt/base-bsi-radar.py` |
@@ -69,12 +69,11 @@ Port enumeration `/dev/ttyUSB*` changes when devices are replugged. All tools re
 
 | Script | Purpose & Usage | Token-Friendly CLI Command |
 | :--- | :--- | :--- |
-| **`tools/probe_canbox_uart.py`** | Instant baud rate & protocol detection without port conflicts | `python3 tools/probe_canbox_uart.py --port /dev/ttyUSB0` |
-| **`tools/workbench_live_sniffer.py`** | Real-time dual CAN delta + UART stream sniffer with delta-filtering | `python3 tools/workbench_live_sniffer.py` |
-| **`tools/test_bsi_settings.py`** | BSI `0x260` / `0x15B` + `0x167` (100 ms) EEPROM personalization verifier | `python3 tools/test_bsi_settings.py --test E --verify` |
-| **`tools/test_clima_canbox.py`** | Validates climate telemetry reporting across temperature sweeps | `python3 tools/test_clima_canbox.py` |
-| **`tools/workbench_defrost_live_test.py`** | Live test with 900 RPM engine simulation for high-power button presses | `python3 tools/workbench_defrost_live_test.py` |
-| **`tools/update_canbox_usb.py`** | Flashes `can_app.iap` to connected USB drive with auto-sync and unmount | `python3 tools/update_canbox_usb.py` |
+| **`tools/bench/probe_canbox_uart.py`** | Instant baud rate & protocol detection without port conflicts | `python3 tools/bench/probe_canbox_uart.py --port /dev/ttyUSB0` |
+| **`tools/bench/canbox_e2e_logger.py`** | Real-time bidirectional CAN + UART E2E logger & simulator | `python3 tools/bench/canbox_e2e_logger.py --can can0` |
+| **`tools/peugeot_407/bsi_workbench.py`** | Modular physical BSI `0x260`/`0x15B` + `0x167`, climate, trip & doors verifier | `python3 tools/peugeot_407/bsi_workbench.py --scenario config` |
+| **`tools/peugeot_407/hvac_workbench.py`** | Validates dual-zone climate telemetry, defrost authority & `0x1ED` control | `python3 tools/peugeot_407/hvac_workbench.py` |
+| **`tools/flash/update_canbox_usb.py`** | Flashes `can_app.iap` to connected USB drive with auto-sync and unmount | `python3 tools/flash/update_canbox_usb.py` |
 
 ---
 
@@ -85,7 +84,7 @@ Port enumeration `/dev/ttyUSB*` changes when devices are replugged. All tools re
 |                              Host Linux PC                              |
 |                                                                         |
 |  [Test Harness]                 [OpenCanbox Core (Native/MCU)]          |
-|  tools/test_bsi_workbench.py    .pio/build/native_test/program          |
+|  tools/peugeot_407/bsi_workbench.py  .pio/build/native_test/program     |
 |       |                                |                                |
 |       | PTY / UART (/tmp/ttyCanbox)    | PTY / UART                     |
 |       +--------------------------------+                                |
@@ -114,19 +113,12 @@ Port enumeration `/dev/ttyUSB*` changes when devices are replugged. All tools re
 
 PSA CAN2004 Comfort bus operates at **125 kbps** (ALWAYS SLCAN speed `-s4` = 125 kbps, NEVER `-s6` 500 kbps).
 
-### Step 1: Clean Stale Daemons & Setup Interface
-If multiple `slcand` daemons exist or `can0` is down, reset and bind:
+### Step 1: Bring Up `can0` via Managed Helper
+Manage `can0` strictly through `tools/bench/slcan.sh` (auto-discovers CH340 `/dev/ttyCANShield`, cleans stale daemons, and binds at `125 kbps`):
 
 ```bash
-# 1. Clean any duplicate or hung slcand processes
-sudo killall slcand 2>/dev/null
-
-# 2. Attach serial device to network interface (e.g. /dev/ttyUSB4 or /dev/ttyCANShield @ 125 kbps)
-sudo slcand -o -c -s4 -S 1000000 /dev/ttyUSB4 can0
-sudo ip link set dev can0 txqueuelen 1000 up
-
-# 3. Confirm can0 is UP
-ip link show can0
+# Bring up (or reset via -k first) and confirm can0 is UP:
+./tools/bench/slcan.sh && ip link show can0
 ```
 
 ### Step 2: Validate Live BSI Bus Activity
@@ -134,7 +126,7 @@ Ensure the BSI and radio are actively transmitting on `can0`:
 
 ```bash
 # Sniff and decode active frames using the workbench tool:
-./tools/test_bsi_workbench.py --sniff
+./tools/peugeot_407/bsi_workbench.py --sniff
 ```
 
 Expected active frames when BSI and RD4 are powered:
@@ -174,10 +166,10 @@ Tests that when the user performs a touchscreen action, `canbox-core` processes 
 
 ## 4. How an AI Agent Writes a New Workbench Scenario
 
-The test harness [`tools/test_bsi_workbench.py`](file:///home/Fazer/git/canbox-core/tools/test_bsi_workbench.py) uses a modular Scenario Registry pattern. When asked to implement or verify a new subsystem, follow these steps:
+The test harness [tools/peugeot_407/bsi_workbench.py](../../../tools/peugeot_407/bsi_workbench.py) uses a modular Scenario Registry pattern. When asked to implement or verify a new subsystem, follow these steps:
 
 ### Step 1: Subclass `BaseWorkbenchScenario`
-In [`tools/test_bsi_workbench.py`](file:///home/Fazer/git/canbox-core/tools/test_bsi_workbench.py), create a new scenario class implementing the `run(self, harness: BsiWorkbenchHarness, filter_key: str = None) -> bool` method.
+In [tools/peugeot_407/bsi_workbench.py](../../../tools/peugeot_407/bsi_workbench.py), create a new scenario class implementing the `run(self, harness: BsiWorkbenchHarness, filter_key: str = None) -> bool` method.
 
 ### Step 2: Implement Uplink & Downlink Tests
 Use the following canonical template:
@@ -239,7 +231,7 @@ class MySubsystemScenario(BaseWorkbenchScenario):
 ```
 
 ### Step 3: Register in `SCENARIO_REGISTRY`
-Add the instantiated class to `SCENARIO_REGISTRY` at the bottom of [`tools/test_bsi_workbench.py`](file:///home/Fazer/git/canbox-core/tools/test_bsi_workbench.py):
+Add the instantiated class to `SCENARIO_REGISTRY` at the bottom of [tools/peugeot_407/bsi_workbench.py](../../../tools/peugeot_407/bsi_workbench.py):
 
 ```python
 SCENARIO_REGISTRY: Dict[str, BaseWorkbenchScenario] = {
@@ -255,7 +247,7 @@ SCENARIO_REGISTRY: Dict[str, BaseWorkbenchScenario] = {
 Run the standalone scenario directly from the CLI:
 
 ```bash
-./tools/test_bsi_workbench.py --scenario mysubsystem
+./tools/peugeot_407/bsi_workbench.py --scenario mysubsystem
 ```
 
 ---
@@ -267,7 +259,7 @@ Run the standalone scenario directly from the CLI:
 * **CAN Demand:** `0x1D0` (DLC 7, 100 ms) — Climate Panel Request (Byte 0 Bit 6: Rear Defrost `0x40`, Byte 0 Bit 0: `DUAL_REQ`, Byte 4: Vent Mode).
 * **HU Telemetry:** `Cmd 0x31` (12 payload bytes) — Byte 0 Bit 2: Dual Mode active, Byte 0 Bit 0: AC on.
 * **HU Downlink:** `Cmd 0x3B` Setting `0x0F` — Toggle Dual/Mono temperature sync.
-* **Command:** `./tools/test_bsi_workbench.py --scenario climate`
+* **Command:** `./tools/peugeot_407/bsi_workbench.py --scenario climate`
 
 ### 5.2 Car Personalization Options
 * **CAN Status:** `0x260` (DLC 8, 1500 ms per profile) — BSI Active Personalization Settings (`MSG_BSI_INF_CFG_PERSO_ETAT`).
@@ -275,19 +267,19 @@ Run the standalone scenario directly from the CLI:
 * **CAN Downlink Injection:** `0x15B` (DLC 8, Event-driven) — Mutates setting via Profile 1 pending request (`MSG_BSI_DEM_CFG_PERSO`).
 * **HU Telemetry:** `Cmd 0x76` (`CentralState1`), `Cmd 0x79` (`CentralState2`), `Cmd 0x71`/`0x72` (Feature Enables).
 * **HU Downlink:** `Cmd 0x7B` (Primary options: DRL, Wiper, AutoLock, FMH, Ambient, Radar) & `Cmd 0x7D` (Tailgate, AFS).
-* **Command:** `./tools/test_bsi_workbench.py --scenario config`
+* **Command:** `./tools/peugeot_407/bsi_workbench.py --scenario config`
 
 ### 5.3 Trip Computer & Resets
 * **CAN Status:** `0x221` (DLC 7, 1000 ms) — Instantaneous fuel, range, destination distance.
 * **CAN Resets:** `0x221` pulsed with `0x80` (Trip 1 Clear) or `0x40` (Trip 2 Clear).
 * **HU Telemetry:** `Cmd 0x13` (Instant), `Cmd 0x14` (Trip 1), `Cmd 0x15` (Trip 2).
 * **HU Downlink:** `Cmd 0x1B` Setting `0x02` (Trip 1 Reset) / `0x03` (Trip 2 Reset).
-* **Command:** `./tools/test_bsi_workbench.py --scenario trip`
+* **Command:** `./tools/peugeot_407/bsi_workbench.py --scenario trip`
 
 ### 5.4 Doors & Trunk Body Status
 * **CAN Status:** `0x220` (DLC 2) — Byte 0 Bit 7: Driver door, Bit 6: Pass door, Bit 3: Trunk.
 * **HU Telemetry:** `Cmd 0x12` (10 payload bytes) — Byte 2 carries door opening masks.
-* **Command:** `./tools/test_bsi_workbench.py --scenario doors`
+* **Command:** `./tools/peugeot_407/bsi_workbench.py --scenario doors`
 
 ---
 
@@ -295,10 +287,10 @@ Run the standalone scenario directly from the CLI:
 
 | Command | Action |
 | :--- | :--- |
-| `./tools/test_bsi_workbench.py` | Runs default (`config`) scenario suite |
-| `./tools/test_bsi_workbench.py --scenario all` | Runs ALL registered scenarios (`config`, `climate`, `trip`, `doors`) |
-| `./tools/test_bsi_workbench.py --scenario climate` | Runs Climate/HVAC test scenario only |
-| `./tools/test_bsi_workbench.py --scenario trip` | Runs Trip Computer test scenario only |
-| `./tools/test_bsi_workbench.py --scenario config --setting drl` | Filters specific setting within a scenario |
-| `./tools/test_bsi_workbench.py --sniff` | Passively sniffs and decodes all active BSI CAN frames |
-| `./tools/test_bsi_workbench.py --hu /dev/ttyUSB0` | Tests against physical MCU hardware instead of native PTY |
+| `./tools/peugeot_407/bsi_workbench.py` | Runs default (`config`) scenario suite |
+| `./tools/peugeot_407/bsi_workbench.py --scenario all` | Runs ALL registered scenarios (`config`, `climate`, `trip`, `doors`) |
+| `./tools/peugeot_407/bsi_workbench.py --scenario climate` | Runs Climate/HVAC test scenario only |
+| `./tools/peugeot_407/bsi_workbench.py --scenario trip` | Runs Trip Computer test scenario only |
+| `./tools/peugeot_407/bsi_workbench.py --scenario config --setting drl` | Filters specific setting within a scenario |
+| `./tools/peugeot_407/bsi_workbench.py --sniff` | Passively sniffs and decodes all active BSI CAN frames |
+| `./tools/peugeot_407/bsi_workbench.py --hu /dev/ttyUSB0` | Tests against physical MCU hardware instead of native PTY |

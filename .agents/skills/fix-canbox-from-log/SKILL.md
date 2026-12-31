@@ -16,12 +16,12 @@ Resolve translation bugs, state oscillation, and protocol mismatches from `dump_
 ## Workflow
 1. **Automated Triage:**
    ```bash
-   ./tools/triage_canbox_log.py <dump_file.log>
+   ./tools/analysis/triage_canbox_log.py <dump_file.log>
    ```
 2. **Focused Diff (if needed):**
    ```bash
-   ./tools/diff_canbox_frames.py <dump_file.log> --preset <hvac|radar|radio|swc|doors|trip|tpms|alerts|bsi_config>
-   # Or explicit: ./tools/diff_canbox_frames.py <dump_file.log> -c <CAN_IDS> -p <CMD_HEX>
+   ./tools/analysis/diff_canbox_frames.py <dump_file.log> --preset <hvac|radar|radio|swc|doors|trip|tpms|alerts|bsi_config>
+   # Or explicit: ./tools/analysis/diff_canbox_frames.py <dump_file.log> -c <CAN_IDS> -p <CMD_HEX>
    ```
 3. **Diagnose Layer:**
    - **Oscillation:** Two CAN frames (`0x1D0` vs `0x1E3`, or `0x165` vs `0x225`/`0x3A5`) overwriting the same field. Gate sub-frames so authoritative frames (`0x165`, `0x1E3`) own mode transitions.
@@ -29,4 +29,4 @@ Resolve translation bugs, state oscillation, and protocol mismatches from `dump_
    - **L3 (`src/core/can_router.c`):** `dirty.*` / `memcmp` delta logic and `source_mode` gating.
    - **L5 (`src/protocols/proto_hiworld_adapter.c`, `hiworld_psa_builders.c`):** Wire offsets & checksums.
 4. **Verify & Test:**
-   Add log CAN vectors to `test/test_protocol_parser/test_407_*.c` or `test/test_integration/test_integration_hiworld.c`, iterate with `./tools/test_fast.sh`, and run `./tools/verify_all.sh` once at completion.
+   Add log CAN vectors to `test/test_protocol_parser/test_407_*.c` or `test/test_integration/test_integration_hiworld.c`, iterate with `./tools/build/test_fast.sh`, and run `./tools/build/verify_all.sh` once at completion.

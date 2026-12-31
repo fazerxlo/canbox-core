@@ -10,7 +10,7 @@ description: >-
 
 End-to-end runbook for live debugging, multi-stream capture, firmware/APK deployment, and verification across:
 1. **CAN Bus (`can0` @ 125 kbps):** Connected to either a **Physical Peugeot 407 BSI** or the **CAN2004 Simulator** (`../simulator`), supporting live switching (`BSI <-> Simulator`) to isolate root causes and verify fixes.
-2. **Canbox MCU (NUC131 / STM32):** Connected via **ST-Link V2** (`openocd_nuc131.cfg` + `tools/nuc131_flasher.py`) and UART (38,400 8N1).
+2. **Canbox MCU (NUC131 / STM32):** Connected via **ST-Link V2** (`openocd_nuc131.cfg` + `tools/flash/nuc131_flasher.py`) and UART (38,400 8N1).
 3. **Android Head Unit (`com.qf.vehicle` in `../QF_Canbus_system`):** Monitored/controlled over wireless ADB (`192.168.1.33:9876`).
 
 ---
@@ -23,7 +23,7 @@ End-to-end runbook for live debugging, multi-stream capture, firmware/APK deploy
 > 1. **DO NOT reset, halt, or flash the MCU (`reset halt`, `reset init`, `nuc131_flasher.py`)** before capturing live state (wipes RAM and clears fault/runtime context). Starting `openocd -f openocd_nuc131.cfg` alone is **read-only** and safe for passive `targets`/`mdw`/`dump_image` inspection when diagnosing an unresponsive MCU.
 > 2. **DO NOT run `build_and_deploy.sh`, `adb_upload.sh`, `adb install`, or `am force-stop com.qf.vehicle`** (restarts the Android app and clears UI/service state; use `--no-deploy` if pre-building).
 > 3. **DO NOT inject CAN frames (`cansend`), wakeup pulses, or start/stop Simulator** while diagnosing a live bug unless asked.
-> 4. **Start with Passive Capture Only:** Use `candump`, `adb logcat -d`, `adb shell uiautomator dump`, `adb shell screencap`, or `tools/record_repro_session.py`.
+> 4. **Start with Passive Capture Only:** Use `candump`, `adb logcat -d`, `adb shell uiautomator dump`, `adb shell screencap`, or `tools/bench/record_repro_session.py`.
 
 ---
 
@@ -33,7 +33,7 @@ Use relative paths from `canbox-core` workspace root:
 
 | Component | Relative Path | Key Tools & Mandatory Token-Saving Rules |
 | :--- | :--- | :--- |
-| **Canbox Firmware** | `.` (`canbox-core`) | Build: `~/.platformio/penv/bin/pio run -s -e raise_nuc131`<br>Flash App (`0x2000`, **only after user approval**): `python3 tools/nuc131_flasher.py .pio/build/raise_nuc131/program.bin 0x2000` |
+| **Canbox Firmware** | `.` (`canbox-core`) | Build: `~/.platformio/penv/bin/pio run -s -e raise_nuc131`<br>Flash App (`0x2000`, **only after user approval**): `python3 tools/flash/nuc131_flasher.py .pio/build/raise_nuc131/program.bin 0x2000` |
 | **HU Android APK** (`com.qf.vehicle`) | `../QF_Canbus_system` | **Read `../QF_Canbus_system/AGENTS.md` before modifying APK files.**<br>- Extract 1 Smali method: `python3 ../QF_Canbus_system/tools/extract_smali_method.py <file.smali> <method>` (never read whole Smali files)<br>- Lookup/add resource IDs: `python3 ../QF_Canbus_system/tools/add_res_id.py --lookup <name>` (never read `public.xml`/`ids.xml`)<br>- Update changelog: `python3 ../QF_Canbus_system/tools/add_changelog.py` (never read `CHANGELOG.md`)<br>- Build only (safe): `../QF_Canbus_system/tools/build_and_deploy.sh --no-deploy`<br>- Build + ADB Deploy (**only after user approval**): `../QF_Canbus_system/tools/build_and_deploy.sh` |
 | **CAN2004 Simulator** | `../simulator` | Virtualenv: `../simulator/.venv/bin/python`<br>- Canonical signal DB: `../simulator/signal-db/*.yaml` (never edit `generated/*.py` manually)<br>- Regenerate encoders: `../simulator/.venv/bin/python ../simulator/signal-db/codegen/gen_py_encoder.py` |
 | **PSA Lab Scripts** | `../psa-can-lab` | Signal audits & bench verification helpers (`../psa-can-lab/tools/`). |
@@ -60,7 +60,7 @@ timeout 1.5s candump -tz can0 -n 20
 
 ### Connection Failure Stop-and-Ask Rules
 1. **ADB Offline / Unreachable:** If `ADB_DEV` is empty after checking `adb devices` and one `adb connect 192.168.1.33:9876`, **STOP immediately and ask the user to connect/enable ADB on the Head Unit**. Never scan IPs or loop.
-2. **`can0` Down / Missing:** If `ip link show can0` is `DOWN` or missing, manage it strictly via `./tools/slcan.sh` (never raw `slcand`). If `/dev/ttyUSB*` is absent or requires `sudo`, **STOP and ask the user** to bring up `can0`.
+2. **`can0` Down / Missing:** If `ip link show can0` is `DOWN` or missing, manage it strictly via `./tools/bench/slcan.sh` (never raw `slcand`). If `/dev/ttyUSB*` is absent or requires `sudo`, **STOP and ask the user** to bring up `can0`.
 3. **ST-Link Disconnected:** When authorized to flash, if OpenOCD fails with `Error: open failed` / `libusb_open failed`, **STOP and ask the user to check the ST-Link USB/SWD connection**.
 
 ---
@@ -70,7 +70,7 @@ timeout 1.5s candump -tz can0 -n 20
 | Pre-Flight Observation | Detected Mode | Rules & Collision Protection |
 | :--- | :--- | :--- |
 | `pgrep` shows `simulator` (`app.py` / `can_runner.py`) | **SIMULATOR MODE** | Safe to adjust simulator signals or inject `cansend can0 <ID>#<HEX>` (once live diagnosis is complete). |
-| No simulator process + `candump` shows periodic `0x036`, `0x0F6`, `0x128`, `0x260`, `0x361` | **PHYSICAL BSI MODE (Awake)** | **COLLISION HAZARD:** Never start Simulator or transmit periodic frames on BSI-owned IDs (`0x036`, `0x0F6`, `0x128`, `0x15B`, `0x260`, `0x361`, `0x165`), or on EMF IDs (`0x0DF/15B/167/1ED/3F6/525`) when physical EMF is present (see `test-bsi-workbench/SKILL.md` §0.1 Modular ECU Matrix). Real bench VIN = `VF36JRHRH21715383`; `0x15B` writes need pure `0x167` @ 10 Hz (no `0x0DF`/`0x3E5` menu session); bench PDC (`tools/hiworld_reverse_radar_test.py`) needs `ACC/IGN + Reverse + 0x41` (`RPM > 0` optional) + `BACK` wire or `--adb-trigger`. |
+| No simulator process + `candump` shows periodic `0x036`, `0x0F6`, `0x128`, `0x260`, `0x361` | **PHYSICAL BSI MODE (Awake)** | **COLLISION HAZARD:** Never start Simulator or transmit periodic frames on BSI-owned IDs (`0x036`, `0x0F6`, `0x128`, `0x15B`, `0x260`, `0x361`, `0x165`), or on EMF IDs (`0x0DF/15B/167/1ED/3F6/525`) when physical EMF is present (see `test-bsi-workbench/SKILL.md` §0.1 Modular ECU Matrix). Physical bench BSI broadcasts car VIN on `0x336`/`0x3B6`/`0x2B6` (synthetic simulator VIN = `VF7SWYHYSJT721649`); `0x15B` writes need pure `0x167` @ 10 Hz (no `0x0DF`/`0x3E5` menu session); bench PDC (`tools/peugeot_407/hiworld_hu_emulator.py radar`) needs `ACC/IGN + Reverse + 0x41` (`RPM > 0` optional) + `BACK` wire or `--adb-trigger`. |
 | No simulator process + `candump` returns 0 frames | **BSI ASLEEP (Economy) OR IDLE BUS** | Do **not** inject wakeup frames if diagnosing a sleep/standby bug. Otherwise (with user consent), send one wakeup pulse (`cansend can0 036#0E00000F010000A0 && cansend can0 0F6#8800000000500020`) and sniff 1s: if `0x260`/`0x361` appear $\rightarrow$ **PHYSICAL BSI**; if silent $\rightarrow$ **IDLE BUS**. |
 
 ### Switching Workflow (`BSI -> Simulator -> BSI`)
@@ -117,16 +117,16 @@ timeout 4s adb -s 192.168.1.33:9876 logcat -d -t 200 | grep -E "CAN_DEBUG|CANBOX
 
 # Targeted CAN sniffing & baseline/action delta diffing:
 candump -tz can0,15B:7FF,260:7FF,361:7FF -n 15
-python3 tools/diff_canbox_frames.py --can-interface can0 --filter 15B,361
+python3 tools/analysis/diff_canbox_frames.py --can-interface can0 --filter 15B,361
 
 # Correlated multi-stream recorder (microsecond CAN + UART + Android audio/UI events):
-./tools/record_repro_session.py --can can0 --adb 192.168.1.33:9876
+./tools/bench/record_repro_session.py --can can0 --adb 192.168.1.33:9876
 ```
 
 ### 4.4 Fast-Path Root Cause Tracing: Local 4-Layer Hierarchy (Avoid Smali Traps)
 When an unexpected popup, UI glitch, or periodic state update appears on the HU:
 1. **Extract wire frame from logcat:** Identify the Hiworld command (`0x5A 0xA5 <len> <cmd> <payload...>`).
-2. **Consult local specs first:** Match `<cmd>` in the Subsystem Lookup Table (`AGENTS.md`) and read `doc/CANBOX_SPEC_*.md`.
+2. **Consult local specs first:** Match `<cmd>` in the Subsystem Lookup Table (`AGENTS.md`) and read `doc/vehicles/peugeot-407/*.md`.
 3. **Trace wire builder:** Search `src/protocols/hiworld_psa_builders.c` to see which field in `vehicle_state_t` drives the frame or popup bit.
 4. **Trace router & periodic dispatch:** Check `src/core/can_router.c` (`dirty.*` or periodic sync / heartbeat) to see why the packet is emitted periodically.
 5. **Trace decoder:** Check `src/profiles/psa_407_*.c` to see how the incoming CAN frame sets the state field.
@@ -149,28 +149,28 @@ When the Canbox stops responding and ST-Link is connected, **always capture full
 ## 5. Flashing Canbox MCU & Deploying HU APK (ONLY After User Approval)
 
 ### 5.1 NUC131 Build, Fast Differential Flash & Live Diagnostics (`openocd_nuc131.cfg`)
-* **Never** use stock `interface/stlink.cfg` or OpenOCD `flash write_image` (NUC131 chip ID `0x11413102` requires `openocd_nuc131.cfg` + `tools/nuc131_flasher.py`, which automatically skips unchanged 512-byte flash pages, clears the boot token, and runs `reset run`).
-* **Keep `openocd` Persistent During a Debug Session:** Starting a new `openocd -f openocd_nuc131.cfg` process re-initializes the SWD DAP and resets the MCU's 3.0s sleep inactivity timer (`s_can_inactivity_ticks`). Start `openocd` once and only run `pkill -x openocd` at the end of the session (or pass `--stop-openocd` to `tools/nuc131_diag.py`).
+* **Never** use stock `interface/stlink.cfg` or OpenOCD `flash write_image` (NUC131 chip ID `0x11413102` requires `openocd_nuc131.cfg` + `tools/flash/nuc131_flasher.py`, which automatically skips unchanged 512-byte flash pages, clears the boot token, and runs `reset run`).
+* **Keep `openocd` Persistent During a Debug Session:** Starting a new `openocd -f openocd_nuc131.cfg` process re-initializes the SWD DAP and resets the MCU's 3.0s sleep inactivity timer (`s_can_inactivity_ticks`). Start `openocd` once and only run `pkill -x openocd` at the end of the session (or pass `--stop-openocd` to `tools/flash/nuc131_diag.py`).
 * **One-Shot Build & Fast Differential Flash Application (`0x2000`):**
   ```bash
-  ~/.platformio/penv/bin/pio run -s -e raise_nuc131 && (pgrep -x openocd >/dev/null || (openocd -f openocd_nuc131.cfg -d0 >/tmp/openocd.log 2>&1 & sleep 0.5)) && python3 tools/nuc131_flasher.py .pio/build/raise_nuc131/program.bin 0x2000
+  ~/.platformio/penv/bin/pio run -s -e raise_nuc131 && (pgrep -x openocd >/dev/null || (openocd -f openocd_nuc131.cfg -d0 >/tmp/openocd.log 2>&1 & sleep 0.5)) && python3 tools/flash/nuc131_flasher.py .pio/build/raise_nuc131/program.bin 0x2000
   ```
-* **1-Call NUC131 Bench Preflight Before Flashing or SVT (`tools/check_nuc131_bench.py`):**
+* **1-Call NUC131 Bench Preflight Before Flashing or SVT (`tools/bench/check_nuc131_bench.py`):**
   - Verifies USB (`ST-Link`, `CH340`, `FTDI`, `/dev/ttyRealCanbox`), `can0` (`UP`, no competing `slcand`/`SavvyCAN`, passive BSI check), **emulates PSA CAN wake (`0x0F6`/`0x036`) + `0x220` door open/closed toggle and verifies Hiworld `0x12`/`0xF0` UART RX**, and probes ST-Link `CAN0` (`TEC`/`REC`/`BOFF`/`SILENT`) without resetting/halting.
   - Auto-skips CAN TX if Physical BSI traffic is detected on `can0`. Use `--skip-can-tx --skip-uart-tx` during passive live-bug diagnosis (§0).
   ```bash
   # Full isolated-bench preflight (CAN wake + 0x220->0x12 UART verify + ST-Link):
-  python3 tools/check_nuc131_bench.py
+  python3 tools/bench/check_nuc131_bench.py
   # Passive-only (no CAN/UART TX) or without ST-Link attached:
-  python3 tools/check_nuc131_bench.py --skip-can-tx --skip-uart-tx --skip-stlink
+  python3 tools/bench/check_nuc131_bench.py --skip-can-tx --skip-uart-tx --skip-stlink
   ```
-* **1-Call Live Register & Sleep/Glitch Verification (`tools/nuc131_diag.py`):**
-  - **Never** write ad-hoc inline `python3 -c` OpenOCD socket scripts or dump > 40 lines of `objdump -d` in context. Use `tools/nuc131_diag.py`:
+* **1-Call Live Register & Sleep/Glitch Verification (`tools/flash/nuc131_diag.py`):**
+  - **Never** write ad-hoc inline `python3 -c` OpenOCD socket scripts or dump > 40 lines of `objdump -d` in context. Use `tools/flash/nuc131_diag.py`:
   ```bash
   # Print live sleep/inact/ticks/GPIO/CAN status in 1 call:
-  python3 tools/nuc131_diag.py
+  python3 tools/flash/nuc131_diag.py
   # Verify deep-sleep entry + 10x transient wake glitch rejection (requires silent CAN bus):
-  python3 tools/nuc131_diag.py --test-sleep-glitch
+  python3 tools/flash/nuc131_diag.py --test-sleep-glitch
   ```
 * **NUC131 Critical SWD MMIO Addresses (Use `0x40180000` for `CAN0`, NOT `0x400A0000`):**
   - `CAN0_BASE = 0x40180000`: `CON` (`+0x00`: `INIT=bit0`, `IE=bit1`, `EIE=bit3`, `CCE=bit6`, `TEST=bit7`), `STATUS` (`+0x04`: `LEC=[2:0]`, `EPASS=bit5`, `EWARN=bit6`, `BOFF=bit7`), `ERR` (`+0x08`: `TEC=[7:0]`, `REC=[14:8]`), `BTIME` (`+0x0C`: `0x2B97`), `TEST` (`+0x14`: `SILENT=bit3`), `IF[0]` (`CREQ=+0x20`, `CMASK=+0x24`, `ARB1=+0x30`, `ARB2=+0x34`, `MCON=+0x38`, `DATA=+0x3C..0x48`), `TXREQ1` (`+0x100`).
@@ -178,10 +178,10 @@ When the Canbox stops responding and ST-Link is connected, **always capture full
   - **C-CAN & Bootloader Timing Gotchas:** (1) Wait `>= 0.7 s` after `reset run` (past ~500 ms bootloader window) before reading/writing `CAN0` MMIO; (2) `BTIME` requires two separate writes (`CON |= INIT`, *then* `CON |= CCE`); (3) preserve `IE|EIE` (`0x0B`, never `0x09`) when testing `INIT` recovery; (4) never toggle `TEST.SILENT` mid-frame without `INIT` (causes self-inflicted `LEC=5` `Bit0Error`).
   - **FMC `USER_CONFIG0` (`0x00300000`):** Always `reset halt` before FMC ISP reads/writes (`PWR_DOWN_EN=1` gates ISP clocks in deep sleep), and trigger chip reset (`mww 0x50000008 0x01`) after writing `CONFIG0` so `SYS->BODCR` (`0x50000018` = `0x038B`) reloads fuses.
   - **Host Python & `can0` Pre-Check:** System `/usr/bin/python3` (3.13) lacks `pkg_resources` for `python-can`; always use `../psa-can-lab/.venv/bin/python` (or stdlib `socket.AF_CAN` `struct.pack("<IB3x8s", ...)`), and verify `ps -ef | grep -E "slcand|SavvyCAN"` has only 1 `slcand` instance.
-* **Physical BSI Pre-Sleep Gotcha (`PHASE_VIE = 0x02`):** Even when workbench Ignition is OFF, if the Physical BSI still has `+12V` battery power, injecting **any** CAN frame (`cansend`) on `can0` wakes the BSI into a ~45-second `0x036` (`0E 00 00 0F 02 00 00 A0`) pre-sleep broadcast. Always run `python3 tools/nuc131_diag.py --test-sleep-glitch` **before** injecting CAN wake frames on `can0`.
+* **Physical BSI Pre-Sleep Gotcha (`PHASE_VIE = 0x02`):** Even when workbench Ignition is OFF, if the Physical BSI still has `+12V` battery power, injecting **any** CAN frame (`cansend`) on `can0` wakes the BSI into a ~45-second `0x036` (`0E 00 00 0F 02 00 00 A0`) pre-sleep broadcast. Always run `python3 tools/flash/nuc131_diag.py --test-sleep-glitch` **before** injecting CAN wake frames on `can0`.
 * **Flash Bootloader (`0x0000`, only if requested):**
   ```bash
-  ~/.platformio/penv/bin/pio run -s -e nuc131_bootloader && (pgrep -x openocd >/dev/null || (openocd -f openocd_nuc131.cfg -d0 >/tmp/openocd.log 2>&1 & sleep 0.5)) && python3 tools/nuc131_flasher.py .pio/build/nuc131_bootloader/program.bin 0x0000
+  ~/.platformio/penv/bin/pio run -s -e nuc131_bootloader && (pgrep -x openocd >/dev/null || (openocd -f openocd_nuc131.cfg -d0 >/tmp/openocd.log 2>&1 & sleep 0.5)) && python3 tools/flash/nuc131_flasher.py .pio/build/nuc131_bootloader/program.bin 0x0000
   ```
 
 ### 5.2 HU APK Build, Sign & Deploy (`../QF_Canbus_system`)
@@ -197,7 +197,7 @@ ST-Link is connected **only on the bench** (alongside `can0` via `/dev/ttyCANShi
 3. **S3 — RD4 Stop / Disconnect / Warm-Reset Mid-Drive:** BSI `IGN=ON` + active `0x165`, start source switch, then stop `0x165` (and test `165#00000000` + silence) $\rightarrow$ after `3.0 s`, `radio.present == 0`, arbiter returns to `IDLE` with zero further `0x21F` TX, `0x84` reports OFF, `TEC == 0`.
 4. **S4 — HU Reboot / Freeze / Unplug:** Verify `>5 s` `0x24` gaps never reset `CAN0` (`TEC == 0`); held `0x3E5` key auto-releases after `2.0 s`; active sniffer auto-stops on UART/CAN silence and enters deep sleep (`PA8 == 0`, `PC.3 == 1`).
 5. **S5 — CANbox Reset / `BOFF` Under Live `can0`:** Trigger `reset run`, `Default_Handler` fault reset, and `BOFF` (`0x0B` `INIT|IE|EIE`) recovery while BSI traffic runs $\rightarrow$ recovers via `SILENT == 1` first, unlocks `SILENT == 0` cleanly after 2 valid BSI frames with zero corrupted `can0` frames.
-6. **S6 — Detach SWD & Standalone `can0` SVT Sign-Off:** Stop OpenOCD (`python3 tools/nuc131_diag.py --stop-openocd`) and run `../psa-can-lab/.venv/bin/python ../psa-can-lab/svt/run_svt.py --interface can0 --dut opencanbox_hiworld -s handshake_link,power_management,audio,source_arbiter,base_bsi_core,sniffer --persist-baseline`.
+6. **S6 — Detach SWD & Standalone `can0` SVT Sign-Off:** Stop OpenOCD (`python3 tools/flash/nuc131_diag.py --stop-openocd`) and run `../psa-can-lab/.venv/bin/python ../psa-can-lab/svt/run_svt.py --interface can0 --dut opencanbox_hiworld -s handshake_link,power_management,audio,source_arbiter,base_bsi_core,sniffer --persist-baseline`.
 
 ---
 
@@ -219,7 +219,7 @@ ST-Link is connected **only on the bench** (alongside `can0` via `/dev/ttyCANShi
 
 | Symptom | Cause | Fast Fix |
 | :--- | :--- | :--- |
-| `auto_probe failed` / `Device ID: 0x11413102` | Stock OpenOCD flash driver used | Always use `openocd -f openocd_nuc131.cfg` + `python3 tools/nuc131_flasher.py`. |
+| `auto_probe failed` / `Device ID: 0x11413102` | Stock OpenOCD flash driver used | Always use `openocd -f openocd_nuc131.cfg` + `python3 tools/flash/nuc131_flasher.py`. |
 | `libusb_open failed` / Target not halting | Hung OpenOCD or ST-Link USB state | `pkill -9 openocd`; if still failing, ask user to replug ST-Link USB. |
 | `can0: No such device` | SLCAN unplugged or `slcand` exited | Run `../simulator/slcan.sh` or ask user to reconnect CAN adapter. |
 | `RD4 resets on CD spinup (5E0#20 1E)` | Bench 12V transient current drop | Expected bench power behavior; `canbox-core` absorbs `00 00 00 00` reboot frames. |

@@ -12,7 +12,7 @@ description: >-
 1. **ZERO SINGLE-TOOL READ TURNS:** You MUST batch 3–6 tool calls (`read_file`, `grep`, `run_command`) into a **single turn**. Sequential reads of adjacent line ranges (`1..100` then `101..200`) are strictly forbidden.
 2. **USER RCA = GROUND TRUTH:** When the user states a CAN box/DUT handles a feature correctly or directs you to check test/decoder implementation, **DO NOT verify vehicle/DUT behavior**. Strictly forbidden: searching historical logs (`dump_*.log`), older SVT runs, `uart.jsonl`, or external repos (`../psa-can-lab`, `../QF_Canbus_system`). Jump straight to `svt/subsystem-*.py`, `svt/lib/protocols/*.py`, and `svt/duts/*.yaml`.
 3. **NEVER PARSE `report.json` OR RAW LOGS:**
-   - **NEVER** write `python3 -c` scripts to inspect `report.json` schemas. Always read `report.md` (lines 1–80) or run `tools/triage_svt_failures.py`.
+   - **NEVER** write `python3 -c` scripts to inspect `report.json` schemas. Always read `report.md` (lines 1–80) or run `tools/analysis/triage_svt_failures.py`.
    - **NEVER** read or grep `can.log` or `uart.jsonl` directly without `| head -n 30`.
 4. **SINGLE COMPOSITE VERIFY:** After editing, run **one** chained shell command for all syntax, test, and git checks. Never run `py_compile`, `pytest`, `git diff`, or `git status` in separate turns.
 
@@ -30,7 +30,7 @@ description: >-
   Call `edit_file` on all target files in the **same turn**.
 * **Turn 3 (Single Composite Verification — 1 Tool Call Only):**
   ```bash
-  python3 -m py_compile svt/lib/protocols/*.py svt/subsystem-*.py && ./tools/test_fast.sh && git -C svt status -s && git status -s
+  python3 -m py_compile svt/lib/protocols/*.py svt/subsystem-*.py && ./tools/build/test_fast.sh && git -C svt status -s && git status -s
 
 ```
 
@@ -41,12 +41,12 @@ description: >-
 * **Turn 1 (1-Call Triage + Report Read):**
 Run the deterministic triage script and inspect the markdown summary in a single turn:
 ```bash
-python3 tools/triage_svt_failures.py --latest && head -n 60 svt/runs/latest/report.md
+python3 tools/analysis/triage_svt_failures.py --latest && head -n 60 svt/runs/latest/report.md
 
 ```
 
 
-*(For a single test deep-dive: `python3 tools/triage_svt_failures.py --latest --test <TEST_ID>`)*
+*(For a single test deep-dive: `python3 tools/analysis/triage_svt_failures.py --latest --test <TEST_ID>`)*
 * **Turn 2 & Turn 3:** Follow **Case A (Turn 1 $\to$ Turn 2 $\to$ Turn 3)** to batch-read, batch-edit, and composite-verify.
 
 ---
@@ -59,7 +59,7 @@ python3 tools/triage_svt_failures.py --latest && head -n 60 svt/runs/latest/repo
 | **`INVALID_CAN_STIMULUS`** | Injected CAN frame clears PSA awake bit (`0x04` in `0x220`) or omits companion frame (`0x1D0` for `0x1E3`). | Fix CAN payload in `svt/subsystem-*.py`. |
 | **`DUT_UNSUPPORTED_FEAT`** | Valid CAN stimulus, DUT awake, feature absent in OEM firmware for 407 (e.g. RD4 nav keys, CD changer). | Add `SKIP`/`XFAIL` or capability flag in `svt/duts/<dut>.yaml`. |
 | **`DUT_SLEEP_OR_SILENCE`** | UART RX silent > 3.0s; keepalive `0xA7` missing or >17.5s inter-suite bus silence. | Prompt user to power-cycle +12V; run with `--persist-baseline`. |
-| **`DUT_REAL_FAILURE`** | Valid CAN + awake DUT + supported feature, but UART payload violates protocol spec. | Fix decoder or document in `doc/SVT_OEM_COMPARISON_AND_COMPATIBILITY.md`. |
+| **`DUT_REAL_FAILURE`** | Valid CAN + awake DUT + supported feature, but UART payload violates protocol spec. | Fix decoder or document in `doc/protocols/hiworld.md`. |
 
 ---
 

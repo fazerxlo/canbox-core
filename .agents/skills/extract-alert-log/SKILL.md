@@ -9,7 +9,7 @@ description: >-
 **Never read raw `dump_*.log` files into context.** Run the alert extractor:
 
 ```bash
-python3 tools/extract_alert_log.py <dump_file.log> [--summary-only]
+python3 tools/peugeot_407/extract_alert_log.py <dump_file.log> [--summary-only]
 ```
 
 ## Report Sections

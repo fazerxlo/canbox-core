@@ -8,7 +8,7 @@ description: >-
 
 **NEVER read raw CAN message logs (.csv, candump, or dump_*.log) directly into the agent context.** Raw bus captures easily span 10,000 to 500,000+ lines. Reading them directly exhausts context windows and truncates analysis.
 
-Use `./tools/analyze_can_state_changes.py` to stream-parse the capture, suppress millions of static heartbeat frames, and produce compact bit-level differential tables in <1,000 tokens.
+Use `./tools/analysis/analyze_can_state_changes.py` to stream-parse the capture, suppress millions of static heartbeat frames, and produce compact bit-level differential tables in <1,000 tokens.
 
 ---
 
@@ -17,27 +17,27 @@ Use `./tools/analyze_can_state_changes.py` to stream-parse the capture, suppress
 ### A. Full State Transition Overview (<500 tokens)
 Extract all active CAN IDs that experienced payload changes, with their transition counts, state counts, and automatic behavior classification (`DISCRETE_TOGGLE`, `MUX_CAROUSEL`, `COUNTER_CLOCK`, `STREAM_BURST`):
 ```bash
-./tools/analyze_can_state_changes.py <capture_file>
+./tools/analysis/analyze_can_state_changes.py <capture_file>
 ```
 *Supports CSV (`Time Stamp,ID,...,D1..D8`), candump logs (`can0 123#...`), and OpenCanbox `dump_*.log` / `*_reconstructed.log` (note: ignores `[CAN_TX]` lines). When using `-d`, cap per-ID transitions via `-l 10` (`--limit 10`) instead of piping `| head`, which triggers `BrokenPipeError`.*
 
 ### B. Pinpoint a Known User Action (Toggles / Button Cycles)
 If the user toggled a button $N$ times (e.g. 6 toggles = 3 ON/OFF cycles of TA, ESP, Defrost, or A/C):
 ```bash
-./tools/analyze_can_state_changes.py <capture_file> -t 6 -d
+./tools/analysis/analyze_can_state_changes.py <capture_file> -t 6 -d
 ```
 This filters immediately for CAN IDs that changed exactly 6 times and prints the chronological timeline with exact bit transitions (`bit4(0x10): 0 -> 1`).
 
 ### C. Filter Out High-Chatter Carousels & Clocks
 To isolate real vehicle setting changes from continuous background carousels (BSI profile carousel `0x260`, Alert log carousel `0x120`, and BSI clock increments `0x3F6`):
 ```bash
-./tools/analyze_can_state_changes.py <capture_file> -x 260 120 3F6 -d
+./tools/analysis/analyze_can_state_changes.py <capture_file> -x 260 120 3F6 -d
 ```
 
 ### D. Focus on Specific Subsystems
 When investigating a specific subsystem (e.g., RD4 Audio/Tuner):
 ```bash
-./tools/analyze_can_state_changes.py <capture_file> -c 165 225 265 2A5 0A4 -d
+./tools/analysis/analyze_can_state_changes.py <capture_file> -c 165 225 265 2A5 0A4 -d
 ```
 
 ---
@@ -56,7 +56,7 @@ When investigating a specific subsystem (e.g., RD4 Audio/Tuner):
 ## 3. Investigating Discrepancies (E.g. Tuner TA vs. Stereo)
 
 When a Head Unit UI or Canbox does not reflect an action correctly:
-1. Run `./tools/analyze_can_state_changes.py <file> -d` on the capture.
+1. Run `./tools/analysis/analyze_can_state_changes.py <file> -d` on the capture.
 2. Locate the changing CAN ID (e.g. `0x265`) and inspect the diff:
    - Identify which bit toggles: `B0: 0xA4 -> 0xB4 [bit4(0x10): 0 -> 1]`.
    - Identify static bits in that byte: `0xA4` and `0xB4` both have bit 5 (`0x20`) set!
