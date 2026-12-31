@@ -1,0 +1,4 @@
+# Linux host & workbench Python dependencies for OpenCanbox Core tools
+platformio>=6.1.0
+pyserial>=3.5
+python-can>=4.2.0
